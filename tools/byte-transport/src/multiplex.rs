@@ -151,6 +151,7 @@ fn guest_output_loop<R: Read>(
     stdout: &mut R,
     sessions: &Sessions,
     guest_input: &SyncSender<Frame>,
+    fatal_ingress: &Arc<AtomicBool>,
 ) -> io::Result<()> {
     loop {
         let frame = read_frame(stdout)?
@@ -169,8 +170,14 @@ fn guest_output_loop<R: Read>(
                             // Overflow is fail-closed for the affected session
                             // rather than memory growth or a blocked guest reader.
                             remove_session(sessions, frame.session)?;
-                            let _ = guest_input
-                                .try_send(Frame::control(FrameKind::Close, frame.session));
+                            if guest_input
+                                .try_send(Frame::control(FrameKind::Close, frame.session))
+                                .is_err()
+                            {
+                                // Guest may otherwise retain a no-longer-live
+                                // actor/subscription. Stop the entire instance.
+                                fatal_ingress.store(true, Ordering::Release);
+                            }
                         }
                     }
                 }
@@ -327,8 +334,9 @@ pub fn serve_multiplex(listener: TcpListener, cfg: Config) -> io::Result<()> {
     let (done_tx, done_rx) = mpsc::channel();
     let out_sessions = Arc::clone(&sessions);
     let out_input = in_tx.clone();
+    let out_fatal = Arc::clone(&fatal_ingress);
     let output_pump = thread::spawn(move || {
-        let result = guest_output_loop(&mut output, &out_sessions, &out_input);
+        let result = guest_output_loop(&mut output, &out_sessions, &out_input, &out_fatal);
         let _ = done_tx.send(result);
     });
 
@@ -445,14 +453,44 @@ mod tests {
     fn guest_rejects_unauthorized_directional_frame_kinds() {
         let (tx, _rx) = mpsc::sync_channel(1);
         let sessions: Sessions = Arc::new(Mutex::new(BTreeMap::new()));
+        let fatal = Arc::new(AtomicBool::new(false));
         let mut guest_output = Vec::new();
         write_frame(&mut guest_output, &Frame::control(FrameKind::Open, 1)).unwrap();
         assert_eq!(
-            guest_output_loop(&mut Cursor::new(guest_output), &sessions, &tx)
+            guest_output_loop(&mut Cursor::new(guest_output), &sessions, &tx, &fatal)
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::InvalidData
         );
+    }
+
+    #[test]
+    fn outbound_overflow_with_lost_close_fails_entire_guest_instance() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server_socket, _) = listener.accept().unwrap();
+        let (queue_tx, _queue_rx) = mpsc::sync_channel(0);
+        let sessions: Sessions = Arc::new(Mutex::new(BTreeMap::new()));
+        sessions.lock().unwrap().insert(
+            42,
+            Session {
+                outbound: queue_tx,
+                socket: server_socket,
+            },
+        );
+        let (guest_tx, _guest_rx) = mpsc::sync_channel(1);
+        guest_tx.try_send(Frame::control(FrameKind::Open, 1)).unwrap();
+        let fatal = Arc::new(AtomicBool::new(false));
+        let mut guest_output = Vec::new();
+        write_frame(&mut guest_output, &Frame::data(42, vec![0, 255])).unwrap();
+        let _ = guest_output_loop(
+            &mut Cursor::new(guest_output),
+            &sessions,
+            &guest_tx,
+            &fatal,
+        );
+        assert!(fatal.load(Ordering::Acquire));
+        assert_eq!(session_count(&sessions).unwrap(), 0);
     }
 
     #[test]
