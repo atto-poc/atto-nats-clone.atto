@@ -43,7 +43,7 @@ fn run() -> Result<(), String> {
         .next()
         .ok_or("missing runner digest")?
         .to_owned();
-    if actual_sha.to_ascii_lowercase() != binary_sha256.to_ascii_lowercase() {
+    if !actual_sha.eq_ignore_ascii_case(&binary_sha256) {
         return Err("runner binary SHA-256 does not match the supplied pin".into());
     }
 
