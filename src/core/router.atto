@@ -1,3 +1,5 @@
+use namespace core;
+
 // Shard-local subject router. Do not share its mutable subscription index
 // across actors; use bounded mailbox requests with immutable message envelopes.
 define actor SubjectRouterActor as

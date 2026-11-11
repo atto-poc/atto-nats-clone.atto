@@ -1,3 +1,5 @@
+use namespace net;
+
 // AttoNATS opaque host↔guest multiplex ABI validation.
 // The Rust byte-only adapter parses the fixed envelope and forwards bytes;
 // this guest-side contract must be used BEFORE opening an actor session.
