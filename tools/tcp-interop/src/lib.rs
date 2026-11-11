@@ -211,8 +211,12 @@ pub fn probe_preface_ping(address: SocketAddr) -> ProbeResult<()> {
         .map_err(|error| error.to_string())?;
     let mut reader = BufReader::new(writer.try_clone().map_err(|error| error.to_string())?);
     validate_info(&read_crlf_line(&mut reader)?)?;
+    // First PING is deliberately split; next two are pipelined to test
+    // guest incremental framing and independent PONG delivery.
     send(&mut writer, b"PI")?;
-    send(&mut writer, b"NG\r\n")?;
+    send(&mut writer, b"NG\r\nPING\r\nPING\r\n")?;
+    expect_pong(&mut reader)?;
+    expect_pong(&mut reader)?;
     expect_pong(&mut reader)
 }
 
