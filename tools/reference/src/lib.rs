@@ -377,7 +377,6 @@ mod tests {
         assert_eq!(crc32(b"123456789"), 0xcbf43926);
     }
 
-
     #[test]
     fn actor_mutation_source_contract_is_preserved() {
         fn check(directory: &std::path::Path, seen: &mut usize) {
