@@ -12,16 +12,39 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Cargo format
-        run: cargo fmt --manifest-path tools/reference/Cargo.toml --all -- --check
-      - name: Rust tests (test oracle, NOT Atto guest)
-        run: cargo test --manifest-path tools/reference/Cargo.toml --all-targets --locked --verbose
-      - name: Strict lint
-        run: cargo clippy --manifest-path tools/reference/Cargo.toml --all-targets --locked -- -D warnings
-      - name: Label evidence scope
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact PR head commit and source tree
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          echo "EVIDENCE_SCOPE=RUST_REFERENCE_ONLY"
-          echo "GUEST_COMPILER_EXECUTED=false"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          echo "EXACT_HEAD_COMMIT=$EXPECTED_HEAD"
+          echo "EXACT_HEAD_TREE=$(git rev-parse HEAD^{tree})"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cargo formatting (Rust-only tools)
+        run: |
+          cargo fmt --manifest-path tools/reference/Cargo.toml --all -- --check
+          cargo fmt --manifest-path tools/guest-gate/Cargo.toml --all -- --check
+          cargo fmt --manifest-path tools/tcp-interop/Cargo.toml --all -- --check
+          cargo fmt --manifest-path tools/byte-transport/Cargo.toml --all -- --check
+      - name: Executed Rust unit/specification/transport tests
+        run: |
+          cargo test --manifest-path tools/reference/Cargo.toml --all-targets --locked --verbose
+          cargo test --manifest-path tools/guest-gate/Cargo.toml --all-targets --locked --verbose
+          cargo test --manifest-path tools/tcp-interop/Cargo.toml --all-targets --locked --verbose
+          cargo test --manifest-path tools/byte-transport/Cargo.toml --all-targets --locked --verbose
+      - name: Strict Clippy (Rust-only tools)
+        run: |
+          cargo clippy --manifest-path tools/reference/Cargo.toml --all-targets --locked -- -D warnings
+          cargo clippy --manifest-path tools/guest-gate/Cargo.toml --all-targets --locked -- -D warnings
+          cargo clippy --manifest-path tools/tcp-interop/Cargo.toml --all-targets --locked -- -D warnings
+          cargo clippy --manifest-path tools/byte-transport/Cargo.toml --all-targets --locked -- -D warnings
+      - name: State evidence scope precisely
+        run: |
+          echo "EVIDENCE_SCOPE=RUST_REFERENCE_GUEST_GATE_TCP_CLIENT_AND_BYTE_HOST_FIXTURES_ONLY"
+          echo "ATTO_COMPILER_EXECUTED=false"
           echo "ATTO_GUEST_EXECUTED=false"
-          echo "SOURCE_SHA=$GITHUB_SHA"
+          echo "REAL_ATTO_TCP_BROKER_VERIFIED=false"
+          echo "SOURCE_SHA=$(git rev-parse HEAD)"

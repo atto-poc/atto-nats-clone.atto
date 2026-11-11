@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
-: "${ATTO_COMPILER:?must set ATTO_COMPILER to an exact-source real compiler binary}"
-: "${ATTO_COMPILER_SHA:?must supply compiler's verified source commit SHA}"
-if [[ ! "$ATTO_COMPILER_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-  echo "invalid compiler head: $ATTO_COMPILER_SHA" >&2
-  exit 2
-fi
-echo "SCOPE=ATTO_COMPILER_EXECUTION"
-echo "COMPILER_SOURCE_SHA=$ATTO_COMPILER_SHA"
-echo "APPLICATION_SOURCE_SHA=$(git rev-parse HEAD)"
-"$ATTO_COMPILER" src/main.atto
-echo "WARNING: compiler exit alone is NOT guest execution evidence"
+
+# No guest credit unless an actual pinned compiler binary executes .atto code.
+: "${ATTO_RUNNER:?path to prebuilt, independently verified Atto runner}"
+: "${ATTO_COMPILER_SHA:?exact 40-hex upstream compiler source commit}"
+: "${ATTO_RUNNER_SHA256:?exact 64-hex SHA-256 of the executable runner}"
+
+cd "$(dirname "$0")/.."
+cargo run --manifest-path tools/guest-gate/Cargo.toml --locked -- \
+  "$ATTO_RUNNER" tests/guest/actor_state_critical.atto \
+  "$ATTO_COMPILER_SHA" "$ATTO_RUNNER_SHA256" \
+  "ATTO_GUEST_EXECUTED:state-critical"
