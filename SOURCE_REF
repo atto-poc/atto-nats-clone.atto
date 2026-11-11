@@ -1,3 +1,3 @@
-ores-truffle-oreslang/oreslang-source.java@UNPINNED
-# CI must replace UNPINNED with a verified exact 40-character main/PR head SHA.
-# Never claim guest evidence from this placeholder.
+ores-truffle-oreslang/oreslang-source.java@6d8eb70048eafc9a84c5aebe9c1bb06104f16e76
+# Source identity candidate only. Not evidence that an executable compiler binary
+# was built from this SHA or that state{} compiles and runs on that toolchain.
