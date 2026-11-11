@@ -30,7 +30,7 @@ fn run() -> Result<(), String> {
         return Err("runner and Atto guest program must both exist".into());
     }
 
-    let digest_output = Command::new("sha256sum")
+    let digest_output = Command::new("/usr/bin/sha256sum")
         .arg(&runner)
         .output()
         .map_err(|error| format!("cannot hash pinned runner: {error}"))?;
