@@ -1,3 +1,5 @@
+use namespace jetstream;
+
 // Stream writes are TWO PHASES: reserve under a critical state loan, release,
 // await WAL/replication, and commit under another critical loan after epoch check.
 // The RPC/persistence transaction coordinator and write queue are TODO.

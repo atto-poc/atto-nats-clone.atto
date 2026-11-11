@@ -1,3 +1,5 @@
+use namespace net;
+
 // Core NATS control-line lexical gate in Atto source.
 // Only bounded, fully decoded ASCII control lines are accepted here.
 // This is NOT the binary PUB/HPUB body decoder or CONNECT JSON/auth check.

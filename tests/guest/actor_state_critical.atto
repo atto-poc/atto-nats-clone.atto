@@ -1,3 +1,5 @@
+use namespace guest;
+
 // REQUIRED positive Atto actor-state acceptance. Do not replace state {}
 // with private counters, a Rust model, or a Java-only host substrate.
 // The receipt is printed INSIDE the real actor turn, after a state write and

@@ -1,3 +1,5 @@
+use namespace core;
+
 // Core NATS subject semantics, owned by AttoLang rather than the host bridge.
 // Split literal dot tokens, reject empty tokens, validate wildcard placement.
 // A trailing '>' means *one or more* additional tokens; it does not match

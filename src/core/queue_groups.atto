@@ -1,3 +1,5 @@
+use namespace core;
+
 // Queue-group selection is actor-owned; no shared global round-robin cursor.
 // Eligibility must be computed from live subscriptions matching the subject.
 // The Rust RouterModel tests exact matching and unsubscribe/rebalance behavior.
