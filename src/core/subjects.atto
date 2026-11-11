@@ -1,3 +1,5 @@
+use namespace core;
+
 // Core NATS subject model.
 // No regex or arbitrary user-controlled code execution in subject handling.
 pub fnc valid_publish_subject(String subject): bool {
