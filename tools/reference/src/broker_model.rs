@@ -222,9 +222,10 @@ impl RouterModel {
 
     pub fn subscribe(&mut self, subscription: Subscription) -> Result<(), ModelError> {
         if !crate::valid_subscribe_pattern(&subscription.subject)
-            || subscription.queue.as_ref().is_some_and(|q| {
-                q.is_empty() || q.chars().any(char::is_whitespace)
-            })
+            || subscription
+                .queue
+                .as_ref()
+                .is_some_and(|q| q.is_empty() || q.chars().any(char::is_whitespace))
         {
             return Err(ModelError::InvalidAck);
         }
@@ -255,7 +256,10 @@ impl RouterModel {
                 continue;
             }
             if let Some(group) = &subscription.queue {
-                grouped.entry(group.clone()).or_default().push(subscription.id);
+                grouped
+                    .entry(group.clone())
+                    .or_default()
+                    .push(subscription.id);
             } else {
                 direct.push(subscription.id);
             }
