@@ -38,11 +38,17 @@ many clients without partitioned streams.
 
 ## Transport
 
-Upstream currently documents client `network.connect` and line-based
-`read_line`, which are insufficient by themselves for NATS byte-length frames
-and server accept. Implement or bind a minimal capability-scoped raw-byte server
-adapter; no Atto broker decisions may be hidden in the adapter. Do not claim the
-Atto TCP server works until a real client interoperates.
+The upstream Java runtime documents TCP client `network.connect` and
+line-based `read_line`, but no verified guest-side raw-byte TCP server
+listener. The temporary Rust `tools/byte-transport` host adapter owns
+loopback TCP sockets and multiplexes **opaque** length-bounded byte frames
+with immutable session IDs into **one** guest process over stdin/stdout.
+The Atto guest must own command parsing, CONNECT authentication,
+subscription routing, actor state and all broker decisions. The adapter
+cannot turn the existing Atto actor scaffolds into an executable server
+without a real binary byte-I/O guest runtime. Do not claim live Core NATS
+until both single-client and independent two-client Rust probes pass
+against a source/binary-attested Atto executable.
 
 ## Safety
 

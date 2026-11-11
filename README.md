@@ -23,6 +23,9 @@ The full project — application `.atto` source, Rust-only independent test orac
 
 `src/` — AttoLang actor-oriented implementation foundation and interfaces.
 `tools/reference/` — independent Rust parser, subject, WAL and partition **test oracle**, not a broker server.
+`tools/byte-transport/` — one-process, multi-session **opaque** TCP/stdio host adapter, no NATS logic.
+`tools/tcp-interop/` — Rust wire acceptance clients (single and two-client modes).
+`tools/guest-gate/` — executable guest admission and SHA-256 receipt checker.
 `tests/` — protocol fixtures and negative/fault acceptance requirements.
 `docs/` — protocol boundaries, architecture, durability, roadmap and exact-head evidence criteria.
 `deploy/` — example single-node and 3-node configuration (not publicly deployable by default).
@@ -31,8 +34,8 @@ The full project — application `.atto` source, Rust-only independent test orac
 ## Working sequence
 
 1. Execute the upstream real compiler against `src/` and fix all language compatibility issues **while retaining** `state{}` and `critical`.
-2. Connect an actually available raw-bytes listener/accept/read/write transport to the Atto connection actor.
-3. Pass upstream NATS Go/JS/Rust client interoperability for INFO/CONNECT/PING/PONG, PUB/SUB, wildcards and queue groups.
+2. Build a real guest executable implementing the binary **multiplexed stdin/stdout** envelope and Atto actor-owned NATS connection routing; the Rust transport moves opaque bytes only. The upstream runtime still lacks a demonstrated native raw-byte server socket.
+3. Pass Rust single-client and **two independent client** NATS wire probes against the actual Atto guest. Then run official NATS clients for wildcards, queue groups, and request/reply.
 4. Implement file-backed WAL/recovery, JetStream API services, durable consumer ACK and redelivery semantics.
 5. Implement a real three-node Raft quorum, placement/shard migration and crash/chaos tests.
 6. Add hardened auth/TLS/accounts, budgets, monitoring, release and stress/soak evidence.
