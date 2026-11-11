@@ -1,8 +1,9 @@
 use namespace guest;
 
 // Atto native NIO2 guest: first TCP wire milestone ONLY (not a broker).
-// Stateless transient TCP reader; broker persistent state stays in state{}
-// with critical mutations. Loopback, one client, six-byte PING only.
+// Stateful only within one transient connection: bounded incremental PING
+// framing, pipelining and malformed-input rejection. Persistent broker state
+// still requires sealed actor state{} + critical lowering. One client ONLY.
 // Port is injected by real compiler-backed test; do not deploy this fixture.
 pub async routine main(): void {
   val listener = await network.listen_async("127.0.0.1", __PORT__);
@@ -10,27 +11,31 @@ pub async routine main(): void {
   val List<int> info = [73, 78, 70, 79, 32, 123, 34, 115, 101, 114, 118, 101, 114, 95, 105, 100, 34, 58, 34, 97, 116, 116, 111, 45, 110, 97, 116, 115, 45, 110, 97, 116, 105, 118, 101, 45, 110, 105, 111, 45, 112, 114, 111, 98, 101, 34, 44, 34, 118, 101, 114, 115, 105, 111, 110, 34, 58, 34, 48, 46, 48, 46, 48, 34, 44, 34, 109, 97, 120, 95, 112, 97, 121, 108, 111, 97, 100, 34, 58, 49, 48, 52, 56, 53, 55, 54, 125, 13, 10];
   await socket.write_bytes_async(info);
 
-  val List<int> pending = [];
+  // Bounded incremental decoder: no UTF-8 conversion, sync I/O, or heap-
+  // growing line accumulator. Only PING is authorized by this smoke fixture.
+  val List<int> ping = [80, 73, 78, 71, 13, 10];
+  val List<int> pong = [80, 79, 78, 71, 13, 10];
+  let int matched = 0;
   loop {
-    val chunk = await socket.read_bytes_async(6 - pending.size);
+    val chunk = await socket.read_bytes_async(4096);
     if chunk.size == 0; do
+      // EOF must also retire a partial command without dispatching it.
       await socket.close_async();
       await listener.close_async();
       return;
     fi
     for (let int i = 0; i < chunk.size; i = i + 1) {
-      pending.add(chunk[i]);
-    }
-    if pending.size == 6; do
-      if pending[0] == 80 && pending[1] == 73 &&
-         pending[2] == 78 && pending[3] == 71 &&
-         pending[4] == 13 && pending[5] == 10; do
-        val List<int> pong = [80, 79, 78, 71, 13, 10];
-        await socket.write_bytes_async(pong);
+      // Fail closed on malformed PING, CONNECT or arbitrary commands.
+      if chunk[i] != ping[matched]; do
+        await socket.close_async();
+        await listener.close_async();
+        return;
       fi
-      await socket.close_async();
-      await listener.close_async();
-      return;
-    fi
+      matched = matched + 1;
+      if matched == ping.size; do
+        await socket.write_bytes_async(pong);
+        matched = 0;
+      fi
+    }
   }
 }

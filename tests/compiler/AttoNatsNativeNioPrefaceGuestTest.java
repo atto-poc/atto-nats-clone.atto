@@ -16,7 +16,7 @@ import org.graalvm.polyglot.Source;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Real Atto NIO2 INFO/PING/PONG guest; not a Core NATS broker. */
+/** Real Atto NIO2 INFO/PING/PONG fragmented/pipelined guest; not a broker. */
 final class AttoNatsNativeNioPrefaceGuestTest {
     static String line(InputStream stream) throws Exception {
         byte[] data = new byte[4096];
@@ -83,6 +83,21 @@ final class AttoNatsNativeNioPrefaceGuestTest {
                 client.getOutputStream().write(new byte[] {'N', 'G', 13, 10});
                 client.getOutputStream().flush();
                 assertEquals("PONG", line(client.getInputStream()));
+                // Two pipelined frames in a single client write must produce
+                // two separate responses; neither may be swallowed.
+                client.getOutputStream().write(
+                        "PING\r\nPING\r\n".getBytes(
+                                java.nio.charset.StandardCharsets.US_ASCII));
+                client.getOutputStream().flush();
+                assertEquals("PONG", line(client.getInputStream()));
+                assertEquals("PONG", line(client.getInputStream()));
+
+                // A malformed command must fail closed, not receive a PONG.
+                client.getOutputStream().write(
+                        new byte[] {'P', 'I', 'N', 'X', 13, 10});
+                client.getOutputStream().flush();
+                assertEquals(-1, client.getInputStream().read(),
+                        "invalid PING must close the one-client smoke socket");
             }
             running.get(10, TimeUnit.SECONDS);
         }
