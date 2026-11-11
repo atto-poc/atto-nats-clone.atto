@@ -157,7 +157,7 @@ pub fn valid_subscribe_pattern(pattern: &str) -> bool {
         && tokens.iter().enumerate().all(|(i, part)| {
             !part.is_empty()
                 && (if *part == ">" {
-                    i == tokens.len() - 1 && i > 0
+                    i == tokens.len() - 1
                 } else if *part == "*" {
                     true
                 } else {
@@ -336,7 +336,8 @@ mod tests {
         assert!(!subject_matches("orders.>", "orders"));
         assert!(!subject_matches("orders.>.no", "orders.created.no"));
         assert!(!valid_publish_subject("a..b"));
-        assert!(!valid_subscribe_pattern(">"));
+        assert!(valid_subscribe_pattern(">"));
+        assert!(subject_matches(">", "orders.created"));
         assert!(subject_matches("abc", "abc"));
     }
 
