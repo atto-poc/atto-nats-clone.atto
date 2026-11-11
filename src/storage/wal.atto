@@ -1,33 +1,39 @@
-// WAL is an actor-ordered append service whose native I/O executes in
-// bounded async tasks outside every state-loan critical section.
-// Proposed on-disk record: length(4 LE) | crc32(4 LE) | payload(length).
-// Recovery must truncate only a torn tail, not swallow mid-file corruption.
+// Single actor owns WAL ordering. Disk writes are async tasks outside
+// critical methods; no broker publish is acknowledged by this scaffold.
 define actor WalWriterActor as
   state {
     let int accepted_operations = 0;
     let int completed_operations = 0;
+    let int generation = 1;
     let bool sealed = false;
   }
 
-  critical admit_append(): void {
+  critical admit_append(): bool {
+    let bool admitted = false;
     self.handle_state(|mut s| -> {
-      if !s.sealed then
+      if !s.sealed and s.accepted_operations == s.completed_operations then
         s.accepted_operations = s.accepted_operations + 1;
+        admitted = true;
       fi
     });
-    return;
+    return admitted;
   }
 
-  critical finish_append(): void {
+  critical finish_append(): bool {
+    let bool accepted = false;
     self.handle_state(|mut s| -> {
-      s.completed_operations = s.completed_operations + 1;
+      if !s.sealed and s.completed_operations < s.accepted_operations then
+        s.completed_operations = s.completed_operations + 1;
+        accepted = true;
+      fi
     });
-    return;
+    return accepted;
   }
 
   critical seal(): void {
     self.handle_state(|mut s| -> {
       s.sealed = true;
+      s.generation = s.generation + 1;
     });
     return;
   }
