@@ -1,4 +1,4 @@
-use atto_nats_tcp_interop::{probe, probe_two_clients};
+use atto_nats_tcp_interop::{probe, probe_preface_ping, probe_two_clients};
 use std::env;
 use std::net::SocketAddr;
 use std::process::ExitCode;
@@ -6,7 +6,7 @@ use std::process::ExitCode;
 fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() || args.len() > 2 {
-        return Err("usage: atto-nats-tcp-interop <ip:port> [--two-clients]".into());
+        return Err("usage: atto-nats-tcp-interop <ip:port> [--two-clients|--preface]".into());
     }
     let address: SocketAddr = args[0]
         .parse()
@@ -14,6 +14,9 @@ fn run() -> Result<(), String> {
     if args.len() == 1 {
         probe(address)?;
         println!("NATS_SINGLE_CLIENT_WIRE_PROBE=PASS");
+    } else if args[1] == "--preface" {
+        probe_preface_ping(address)?;
+        println!("ATTO_NATS_NATIVE_PREFACE_WIRE_PROBE=PASS");
     } else if args[1] == "--two-clients" {
         probe_two_clients(address)?;
         println!("NATS_TWO_CLIENT_ROUTING_PROBE=PASS");
