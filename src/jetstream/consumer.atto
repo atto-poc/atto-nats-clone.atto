@@ -1,0 +1,44 @@
+// Durable consumer cursor and redelivery state must be persisted; this
+// actor is an initial state machine only, NOT a complete JetStream consumer.
+define actor ConsumerActor as
+  state {
+    let int next_delivery_sequence = 1;
+    let int ack_floor = 0;
+    let int in_flight = 0;
+    let int max_ack_pending = 1000;
+    let int generation = 1;
+  }
+
+  critical try_admit_delivery(): bool {
+    let bool admitted = false;
+    self.handle_state(|mut s| -> {
+      if s.in_flight < s.max_ack_pending then
+        s.in_flight = s.in_flight + 1;
+        s.next_delivery_sequence = s.next_delivery_sequence + 1;
+        admitted = true;
+      fi
+    });
+    return admitted;
+  }
+
+  critical acknowledge(int sequence, int generation): bool {
+    let bool accepted = false;
+    self.handle_state(|mut s| -> {
+      if generation == s.generation and sequence > s.ack_floor and s.in_flight > 0 then
+        // A real implementation tracks sparse pending ACKs: this simple
+        // monotonic floor is intentionally NOT used for production delivery.
+        s.ack_floor = sequence;
+        s.in_flight = s.in_flight - 1;
+        accepted = true;
+      fi
+    });
+    return accepted;
+  }
+
+  receive(ActorMail<int> mail): void {
+    if mail.value == 1 then
+      self.try_admit_delivery();
+    fi
+    return;
+  }
+end

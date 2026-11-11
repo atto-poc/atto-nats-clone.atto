@@ -1,0 +1,37 @@
+// Each queue-group match delivers to one live member, not every member.
+// Member selection must be confined to the routing shard and account for
+// rapidly disconnecting members, epochs and bounded output.
+define actor QueueGroupActor as
+  state {
+    let int member_count = 0;
+    let int next_choice = 0;
+    let int generation = 1;
+  }
+
+  critical add_member(): void {
+    self.handle_state(|mut s| -> {
+      s.member_count = s.member_count + 1;
+    });
+    return;
+  }
+
+  critical select_next(): int {
+    let int choice = -1;
+    self.handle_state(|mut s| -> {
+      if s.member_count > 0 then
+        choice = s.next_choice;
+        s.next_choice = (s.next_choice + 1) % s.member_count;
+      fi
+    });
+    return choice;
+  }
+
+  receive(ActorMail<int> mail): void {
+    if mail.value == 1 then
+      self.add_member();
+    elif mail.value == 2 then
+      self.select_next();
+    fi
+    return;
+  }
+end
