@@ -497,16 +497,16 @@ mod tests {
 
     #[test]
     fn rejects_control_bytes_in_subjects_and_queues() {
-        assert!(!valid_publish_subject("hi\\0"));
-        assert!(!valid_publish_subject("hi\\n"));
-        assert!(!valid_publish_subject("a.\\u{2003}b"));
-        assert!(!valid_subscribe_pattern("foo.\\u{2003}"));
+        assert!(!valid_publish_subject("hi\0"));
+        assert!(!valid_publish_subject("hi\n"));
+        assert!(!valid_publish_subject("a.\u{2003}b"));
+        assert!(!valid_subscribe_pattern("foo.\u{2003}"));
         assert_eq!(
             Decoder::new().push(b"SUB foo queue* 12\r\n"),
             Err(Error::InvalidCommand)
         );
         assert_eq!(
-            Decoder::new().push(b"PUB foo\\0bar 0\r\n\r\n"),
+            Decoder::new().push(b"PUB foo\0bar 0\r\n\r\n"),
             Err(Error::InvalidCommand)
         );
     }
