@@ -133,7 +133,7 @@ pub struct AppendGate {
 
 impl AppendGate {
     pub fn new(replicas: u32) -> Result<Self, ModelError> {
-        if replicas == 0 || replicas > 9 || replicas % 2 == 0 {
+        if replicas == 0 || replicas > 9 || replicas.is_multiple_of(2) {
             return Err(ModelError::InvalidCapacity);
         }
         Ok(Self {
