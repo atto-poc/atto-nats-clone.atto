@@ -1,3 +1,5 @@
+pub mod multiplex;
+
 //! Minimal byte-only transport boundary for a guest NATS broker.
 //!
 //! IMPORTANT: The Rust adapter is NOT a NATS broker. It knows no NATS grammar,
