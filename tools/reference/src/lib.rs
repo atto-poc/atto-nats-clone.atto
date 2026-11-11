@@ -2,6 +2,7 @@
 //! This is NOT the AttoNATS server: it never opens a listening socket.
 //! Passing tests here is not Atto guest/compiler/NativeAOT evidence.
 
+pub mod authz;
 pub mod broker_model;
 
 const MAX_CONTROL_LINE: usize = 4096;
