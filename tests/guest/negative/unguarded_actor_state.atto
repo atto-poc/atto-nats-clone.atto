@@ -1,3 +1,5 @@
+use namespace guest;
+
 // EXPECT COMPILE ERROR: direct mutable state access outside critical.
 define actor UnsafeCounter as
   state {
