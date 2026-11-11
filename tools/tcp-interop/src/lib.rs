@@ -199,7 +199,6 @@ pub fn probe_two_clients(address: SocketAddr) -> ProbeResult<()> {
     Ok(())
 }
 
-
 /// NATS INFO and split PING/PONG preface probe only, not broker interop.
 pub fn probe_preface_ping(address: SocketAddr) -> ProbeResult<()> {
     let mut writer = TcpStream::connect_timeout(&address, TIMEOUT)

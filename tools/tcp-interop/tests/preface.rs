@@ -11,8 +11,12 @@ fn fragmented_ping_and_initial_info_are_verified() {
     let addr = listener.local_addr().unwrap();
     let server = thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
-        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        socket.write_all(b"INFO {\"server_id\":\"rust-test-fixture\"}\r\n").unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        socket
+            .write_all(b"INFO {\"server_id\":\"rust-test-fixture\"}\r\n")
+            .unwrap();
         let mut received = [0_u8; 6];
         socket.read_exact(&mut received).unwrap();
         assert_eq!(&received, b"PING\r\n");
