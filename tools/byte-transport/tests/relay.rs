@@ -22,7 +22,9 @@ fn live_tcp_forwards_arbitrary_binary_without_parsing() {
     let addr = listener.local_addr().unwrap();
     let server = thread::spawn(move || serve(listener, cfg()));
     let mut client = TcpStream::connect(addr).unwrap();
-    client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
     let mut bytes = vec![0_u8, 13, 10, 255, b'P', b'U', b'B', b'\n'];
     bytes.extend((0..65536).map(|value| (value % 251) as u8));
     for chunk in bytes.chunks(997) {

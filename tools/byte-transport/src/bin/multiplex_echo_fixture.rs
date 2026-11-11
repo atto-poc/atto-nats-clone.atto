@@ -1,8 +1,6 @@
 //! Test-only byte-echo worker with the same length-prefixed session ABI.
 //! Contains NO NATS grammar, subjects, broker state, auth, or routing.
-use atto_nats_byte_transport::multiplex::{
-    read_frame, write_frame, Frame, FrameKind,
-};
+use atto_nats_byte_transport::multiplex::{read_frame, write_frame, Frame, FrameKind};
 use std::io::{self, Write};
 
 fn main() -> io::Result<()> {

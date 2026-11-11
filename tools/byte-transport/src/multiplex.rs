@@ -152,9 +152,8 @@ fn guest_output_loop<R: Read>(
     guest_input: &SyncSender<Frame>,
 ) -> io::Result<()> {
     loop {
-        let frame = read_frame(stdout)?.ok_or_else(|| {
-            io::Error::new(io::ErrorKind::UnexpectedEof, "guest stdout closed")
-        })?;
+        let frame = read_frame(stdout)?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "guest stdout closed"))?;
         match frame.kind {
             FrameKind::Data => {
                 let sender = sessions
@@ -169,10 +168,8 @@ fn guest_output_loop<R: Read>(
                             // Overflow is fail-closed for the affected session
                             // rather than memory growth or a blocked guest reader.
                             remove_session(sessions, frame.session)?;
-                            let _ = guest_input.try_send(Frame::control(
-                                FrameKind::Close,
-                                frame.session,
-                            ));
+                            let _ = guest_input
+                                .try_send(Frame::control(FrameKind::Close, frame.session));
                         }
                     }
                 }
@@ -204,11 +201,23 @@ fn start_socket_workers(
     sessions
         .lock()
         .map_err(|_| invalid("session index poisoned"))?
-        .insert(id, Session { outbound: tx, socket });
+        .insert(
+            id,
+            Session {
+                outbound: tx,
+                socket,
+            },
+        );
 
-    if guest_input.send(Frame::control(FrameKind::Open, id)).is_err() {
+    if guest_input
+        .send(Frame::control(FrameKind::Open, id))
+        .is_err()
+    {
         remove_session(sessions, id)?;
-        return Err(io::Error::new(io::ErrorKind::BrokenPipe, "guest input closed"));
+        return Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "guest input closed",
+        ));
     }
 
     thread::spawn(move || {
@@ -266,11 +275,16 @@ pub fn serve_multiplex(listener: TcpListener, cfg: Config) -> io::Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()?;
-    let mut input = child.stdin.take().ok_or_else(|| invalid("guest stdin absent"))?;
-    let mut output = child.stdout.take().ok_or_else(|| invalid("guest stdout absent"))?;
+    let mut input = child
+        .stdin
+        .take()
+        .ok_or_else(|| invalid("guest stdin absent"))?;
+    let mut output = child
+        .stdout
+        .take()
+        .ok_or_else(|| invalid("guest stdout absent"))?;
     let sessions: Sessions = Arc::new(Mutex::new(BTreeMap::new()));
-    let (in_tx, in_rx): (SyncSender<Frame>, Receiver<Frame>) =
-        mpsc::sync_channel(INGRESS_QUEUE);
+    let (in_tx, in_rx): (SyncSender<Frame>, Receiver<Frame>) = mpsc::sync_channel(INGRESS_QUEUE);
     let input_pump = thread::spawn(move || -> io::Result<()> {
         for frame in in_rx {
             write_frame(&mut input, &frame)?;

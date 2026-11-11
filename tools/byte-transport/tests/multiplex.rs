@@ -23,8 +23,12 @@ fn one_guest_process_relays_two_independent_binary_sessions() {
 
     let mut first = TcpStream::connect(address).unwrap();
     let mut second = TcpStream::connect(address).unwrap();
-    first.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    second.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    first
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    second
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
     let a = vec![0_u8, 255_u8, b'\n', b'X'];
     let mut b = vec![b'Y', b'\r', 0, 255];
     b.extend((0..4096).map(|i| (i % 251) as u8));

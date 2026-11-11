@@ -1,8 +1,5 @@
 use atto_nats_byte_transport::{
-    ensure_loopback,
-    multiplex::serve_multiplex,
-    verify_guest_binary,
-    Config,
+    ensure_loopback, multiplex::serve_multiplex, verify_guest_binary, Config,
     DEFAULT_SESSION_TIMEOUT,
 };
 use std::env;
