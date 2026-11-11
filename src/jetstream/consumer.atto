@@ -1,3 +1,5 @@
+use namespace jetstream;
+
 // AttoNATS durable-consumer state machine foundation.
 //
 // SAFETY: fail closed with a single outstanding delivery until the real
