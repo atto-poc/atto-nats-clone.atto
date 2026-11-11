@@ -43,3 +43,24 @@ The Rust probe itself is not a server. It also cannot establish
 server identity: a stock NATS server would pass. The runner must
 record the Atto broker executable source/compiler SHA, binary hash,
 PID and guest execution receipts independently.
+
+
+## Host/guest transport ABI and authority separation
+
+`src/net/multiplex_protocol.atto` now defines fail-closed shape validation
+for **host-owned** OPEN, DATA, END_INPUT, CLOSE frames and **guest-owned**
+DATA, CLOSE frames. No unauthenticated client command or integer actor mail
+may directly invoke `SubjectRouterActor.bump_generation` or
+`seal_router`: both require runtime CONTROL/supervisor authority and a
+generation-fenced typed protocol not yet implemented.
+
+The current `ActorMail<int>` routing entry is deny-all for security rather
+than pretending that a sender's integer command proves its authority.
+Implement typed message ADTs for `ConnectAuthorized`, `Subscribe`,
+`Unsubscribe`, `PublishComplete`, and `Stop`, carrying actor/session
+incarnation, ACL capability, and a bounded payload/ownership handle. The
+compiler must reject direct invocation of runtime-only `external mtd` and
+unsafe shared mutable buffers before any promotion to broker compatibility.
+
+**These Atto source functions are not guest-executed.** Their source-level
+presence does not prove a decoder or a working two-client router.

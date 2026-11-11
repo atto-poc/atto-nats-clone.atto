@@ -58,14 +58,11 @@ define actor SubjectRouterActor as
   }
 
   receive(ActorMail<int> mail): void {
-    if mail.value == 3 then
-      self.bump_generation();
-    elif mail.value == 4 then
-      self.seal_router();
-    fi
-    // The old integer 1/2 mails could increment a router without an
-    // authenticated subscription or publication. They are denied until
-    // typed session capability envelopes are connected to this actor.
+    // NO INTEGER CONTROL MESSAGE has authority to mutate this router.
+    // Supervisor STOP/restart must enter via authenticated runtime CONTROL
+    // admission with verified actor incarnation, never through user mail.
+    // Subscription/publication must use typed, capability-checked requests.
+    // This legacy int-only mailbox is intentionally a deny-all placeholder.
     return;
   }
 end
