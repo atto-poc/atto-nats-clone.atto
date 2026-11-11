@@ -199,6 +199,23 @@ pub fn probe_two_clients(address: SocketAddr) -> ProbeResult<()> {
     Ok(())
 }
 
+/// NATS INFO and split PING/PONG preface probe only, not broker interop.
+pub fn probe_preface_ping(address: SocketAddr) -> ProbeResult<()> {
+    let mut writer = TcpStream::connect_timeout(&address, TIMEOUT)
+        .map_err(|error| format!("could not connect to {address}: {error}"))?;
+    writer
+        .set_read_timeout(Some(TIMEOUT))
+        .map_err(|error| error.to_string())?;
+    writer
+        .set_write_timeout(Some(TIMEOUT))
+        .map_err(|error| error.to_string())?;
+    let mut reader = BufReader::new(writer.try_clone().map_err(|error| error.to_string())?);
+    validate_info(&read_crlf_line(&mut reader)?)?;
+    send(&mut writer, b"PI")?;
+    send(&mut writer, b"NG\r\n")?;
+    expect_pong(&mut reader)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
