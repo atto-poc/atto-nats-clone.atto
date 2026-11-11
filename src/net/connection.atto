@@ -1,0 +1,42 @@
+// One actor per client session. Async reader/writer tasks must own separate
+// borrowed capabilities. Never send a TcpConnection as arbitrary actor mail.
+define actor ConnectionActor as
+  state {
+    let int received_commands = 0;
+    let int queued_output_bytes = 0;
+    let bool connected = false;
+    let bool closed = false;
+  }
+
+  critical mark_connected(): void {
+    self.handle_state(|mut s| -> {
+      s.connected = true;
+    });
+    return;
+  }
+
+  critical admit_command(): void {
+    self.handle_state(|mut s| -> {
+      s.received_commands = s.received_commands + 1;
+    });
+    return;
+  }
+
+  critical close_session(): void {
+    self.handle_state(|mut s| -> {
+      s.closed = true;
+    });
+    return;
+  }
+
+  receive(ActorMail<int> mail): void {
+    if mail.value == 1 then
+      self.mark_connected();
+    elif mail.value == 2 then
+      self.admit_command();
+    elif mail.value == 3 then
+      self.close_session();
+    fi
+    return;
+  }
+end

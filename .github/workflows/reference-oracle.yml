@@ -1,0 +1,27 @@
+name: Rust protocol/reference oracle
+on:
+  push:
+    branches: [main, feat/atto-nats-core-jetstream-foundation]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference-oracle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cargo format
+        run: cargo fmt --manifest-path tools/reference/Cargo.toml --all -- --check
+      - name: Rust tests (test oracle, NOT Atto guest)
+        run: cargo test --manifest-path tools/reference/Cargo.toml --all-targets --locked --verbose
+      - name: Strict lint
+        run: cargo clippy --manifest-path tools/reference/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Label evidence scope
+        run: |
+          echo "EVIDENCE_SCOPE=RUST_REFERENCE_ONLY"
+          echo "GUEST_COMPILER_EXECUTED=false"
+          echo "ATTO_GUEST_EXECUTED=false"
+          echo "SOURCE_SHA=$GITHUB_SHA"
