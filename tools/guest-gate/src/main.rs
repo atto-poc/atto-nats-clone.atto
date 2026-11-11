@@ -16,7 +16,9 @@ fn run() -> Result<(), String> {
     let source = args.next().ok_or("missing .atto source path")?;
     let compiler_sha = args.next().ok_or("missing exact compiler source SHA")?;
     let binary_sha256 = args.next().ok_or("missing exact runner SHA-256")?;
-    let marker = args.next().ok_or("missing explicit expected guest marker")?;
+    let marker = args
+        .next()
+        .ok_or("missing explicit expected guest marker")?;
     let runner_prefix: Vec<String> = args.collect();
 
     validate_pins(&compiler_sha, &binary_sha256)

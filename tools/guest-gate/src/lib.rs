@@ -11,15 +11,11 @@ pub enum GateFailure {
 }
 
 pub fn valid_sha40(sha: &str) -> bool {
-    sha.len() == 40
-        && sha.bytes().all(|c| c.is_ascii_hexdigit())
-        && sha.bytes().any(|c| c != b'0')
+    sha.len() == 40 && sha.bytes().all(|c| c.is_ascii_hexdigit()) && sha.bytes().any(|c| c != b'0')
 }
 
 pub fn valid_sha256(sha: &str) -> bool {
-    sha.len() == 64
-        && sha.bytes().all(|c| c.is_ascii_hexdigit())
-        && sha.bytes().any(|c| c != b'0')
+    sha.len() == 64 && sha.bytes().all(|c| c.is_ascii_hexdigit()) && sha.bytes().any(|c| c != b'0')
 }
 
 pub fn validate_pins(compiler_sha: &str, binary_sha256: &str) -> Result<(), GateFailure> {
@@ -80,7 +76,11 @@ mod tests {
     #[test]
     fn success_without_guest_marker_is_not_evidence() {
         assert_eq!(
-            validate_execution(true, "compiled successfully", "ATTO_GUEST_EXECUTED:state-critical"),
+            validate_execution(
+                true,
+                "compiled successfully",
+                "ATTO_GUEST_EXECUTED:state-critical"
+            ),
             Err(GateFailure::MissingExecutedGuestOutput)
         );
     }
@@ -96,7 +96,11 @@ mod tests {
     #[test]
     fn failed_process_cannot_claim_execution() {
         assert_eq!(
-            validate_execution(false, "ATTO_GUEST_EXECUTED:state-critical\n", "ATTO_GUEST_EXECUTED:state-critical"),
+            validate_execution(
+                false,
+                "ATTO_GUEST_EXECUTED:state-critical\n",
+                "ATTO_GUEST_EXECUTED:state-critical"
+            ),
             Err(GateFailure::ProcessFailure)
         );
     }
@@ -107,9 +111,14 @@ mod tests {
             true,
             "compiler status\nATTO_GUEST_EXECUTED:state-critical\n",
             "ATTO_GUEST_EXECUTED:state-critical",
-        ).is_ok());
+        )
+        .is_ok());
         assert_eq!(
-            validate_execution(true, "prefix ATTO_GUEST_EXECUTED:state-critical\n", "ATTO_GUEST_EXECUTED:state-critical"),
+            validate_execution(
+                true,
+                "prefix ATTO_GUEST_EXECUTED:state-critical\n",
+                "ATTO_GUEST_EXECUTED:state-critical"
+            ),
             Err(GateFailure::MissingExecutedGuestOutput)
         );
     }
