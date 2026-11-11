@@ -116,8 +116,7 @@ impl Decoder {
             {
                 return Err(Error::BadHeaders);
             }
-            let payload =
-                self.buffer[body_start + header_len..frame_end - 2].to_vec();
+            let payload = self.buffer[body_start + header_len..frame_end - 2].to_vec();
             self.buffer.drain(..frame_end);
             frames.push(Frame::Publish {
                 subject,
@@ -147,7 +146,9 @@ pub fn valid_publish_subject(subject: &str) -> bool {
             !part.is_empty()
                 && part != "*"
                 && part != ">"
-                && !part.bytes().any(|b| b.is_ascii_whitespace() || b == b'*' || b == b'>')
+                && !part
+                    .bytes()
+                    .any(|b| b.is_ascii_whitespace() || b == b'*' || b == b'>')
         })
 }
 
@@ -161,7 +162,9 @@ pub fn valid_subscribe_pattern(pattern: &str) -> bool {
                 } else if *part == "*" {
                     true
                 } else {
-                    !part.bytes().any(|b| b.is_ascii_whitespace() || b == b'*' || b == b'>')
+                    !part
+                        .bytes()
+                        .any(|b| b.is_ascii_whitespace() || b == b'*' || b == b'>')
                 })
         })
 }
@@ -300,7 +303,9 @@ mod tests {
         let frames = Decoder::new().push(&wire).unwrap();
         assert_eq!(frames.len(), 1);
         match &frames[0] {
-            Frame::Publish { headers, payload, .. } => {
+            Frame::Publish {
+                headers, payload, ..
+            } => {
                 assert_eq!(headers, b"NATS/1.0\r\nK: v\r\n\r\n");
                 assert_eq!(payload, b"ok");
             }
