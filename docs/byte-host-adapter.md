@@ -1,20 +1,56 @@
-# Byte-only TCP transport adapter (not a NATS server)
+# Single-guest, multi-session byte host adapter
 
-## Why
+The `tools/byte-transport` binary now launches **one** guest process for
+all accepted loopback client connections. This corrects the previous per-
+connection process architecture, in which a cross-client subscription
+router could not share a single actor-owned in-memory state graph.
 
-The pinned Java compiler's documented TCP path has no verified guest-side
-raw-byte server accept/read/write capability in this project. We do **not**
-pretend to expose `io.listen` or silently switch the broker to Rust.
+The host is still a strict **byte-only** capability boundary. It does not
+parse NATS INFO/CONNECT/PUB/SUB/MSG, subjects, wildcard patterns, ACLs or
+JetStream. All such broker behavior must be implemented in real Atto
+guest code. The guest executable is currently absent, so there is no
+working AttoNATS broker or real NATS TCP interoperability proof yet.
 
-`tools/byte-transport` implements the smallest host primitive that can be
-tested now: **a loopback-only TCP listener** whose session worker starts an
-explicit guest executable with scrubbed environment, forwards raw socket bytes
-to guest stdin and guest stdout back to the socket. It does not parse INFO,
-CONNECT, PUB, SUB, MSG, queue groups, authentication, JetStream or Raft.
-No Rust broker or protocol service runs here. This is analogous to a stdio
-transport capability, not to the AttoNATS application.
+## Guest stdio multiplex envelope v1
 
-## Real test and evidence labels
+Each frame is exactly:
+
+```text
+1 byte  kind: OPEN=1, DATA=2, END_INPUT=3, CLOSE=4
+8 bytes connection ID, little-endian u64, never zero or reused
+4 bytes payload length, little-endian u32; at most 65,536
+N bytes opaque binary payload
+```
+
+Host sends OPEN, DATA, END_INPUT and CLOSE. Guest sends DATA or CLOSE.
+A guest must reject unrecognized IDs, invalid frame lengths or directions,
+and must route DATA using the immutable connection ID. Client input EOF
+is a half-close: the guest may finish sending queued output before CLOSE.
+Guest CLOSE terminates the socket output after existing queue messages drain.
+Late output for retired IDs is dropped and cannot reach a subsequent client.
+
+The guest runtime's stdin/stdout must expose raw binary frames (not
+`stdio.println`); debugging output goes on stderr. No NATS wire framing
+or account routing may be implemented inside this Rust host.
+
+## Limits and trust
+
+- Loopback listener only; 16 active clients via CLI
+- 65,536 maximum bytes per envelope payload
+- Bounded 256-frame shared ingress channel and 16-frame per-socket
+  output queues; excess output closes the affected socket
+- No inherited environment variables in the child process
+- Exact guest binary SHA-256 checked before startup; symlink executable
+  rejected; exact 40-hex compiler-source pin required
+- Reader/writer threads use a bounded socket I/O timeout; no actor-carrier
+  blocking. The host worker implementation is a development bridge,
+  not a production scalable scheduler.
+- Checking a binary SHA-256 **does not prove Atto provenance** and the
+  current path-based hash-then-exec has a potential TOCTOU race. An
+  immutable/fd-bound executable admission design is needed before
+  exposing untrusted guests.
+
+## Rust-only executable tests
 
 ```sh
 cargo fmt --manifest-path tools/byte-transport/Cargo.toml --all -- --check
@@ -22,50 +58,36 @@ cargo test --manifest-path tools/byte-transport/Cargo.toml --all-targets --locke
 cargo clippy --manifest-path tools/byte-transport/Cargo.toml --all-targets --locked -- -D warnings
 ```
 
-These tests open genuine TCP sockets, spawn a separately compiled Rust-only
-binary byte-echo fixture, send 65 KiB of arbitrary binary data, and verify
-exact unmodified transfer. **The fixture is NOT an Atto compiler, guest or
-NATS broker.** Do not count the test as Atto guest acceptance or Core
-NATS interop.
+`multiplex_echo_fixture` is a **Rust byte fixture only** and not an
+Atto broker. The two-socket test checks separate binary streams pass
+through the same child process. No NATS grammar is recognized by this
+fixture.
 
-## Launch contract
+## External Atto guest acceptance
 
-After building an actual Atto guest program that owns Core NATS session
-logic and uses stdin/stdout for binary wire bytes:
+Once a pinned and independently attested real Atto executable implements
+this envelope and Core NATS state machine, launch:
 
 ```sh
 cargo run --manifest-path tools/byte-transport/Cargo.toml --locked -- \
-  127.0.0.1:4222 /ABSOLUTE/PATH/TO/PINNED/ATTO-GUEST \
-  EXPLICIT_GUEST_BINARY_SHA256 EXACT_COMPILER_SOURCE_COMMIT_SHA \
-  [guest-program-arguments...]
+  127.0.0.1:4222 /ABSOLUTE/PATH/TO/ATTO-GUEST \
+  GUEST_BINARY_SHA256 EXACT_COMPILER_SOURCE_SHA
 ```
 
-The adapter will refuse non-loopback listeners, missing/invalid SHA pins,
-symlinked guest binaries, and over-capacity sessions. Guest subprocesses
-are started without inherited environment variables, so secrets/tokens
-cannot be forwarded unintentionally. Sessions enforce a bounded lifetime
-and a maximum of 16 concurrently admitted subprocesses in the CLI.
-Each session gets its own subprocess: **intentionally a correctness bridge
-only, not efficient production actor multiplexing**.
+Run both acceptance clients:
 
-The runner executable is presently **absent**. Passing `sha256sum` checks
-only that the supplied executable matches the digest, not that it was
-built from the asserted compiler source. An independent provenance
-receipt is required, and a malicious/mock executable can still fake NATS
-bytes. The `tools/guest-gate` execution marker is a separate evidence layer.
+```sh
+cargo run --manifest-path tools/tcp-interop/Cargo.toml --locked -- 127.0.0.1:4222
+cargo run --manifest-path tools/tcp-interop/Cargo.toml --locked -- 127.0.0.1:4222 --two-clients
+```
 
-## Current blocker
+Both tests must succeed against an **actual Atto process**, with exact
+source SHA/tree, compiler SHA, executable digest, process ID, CI job
+attempt and nonzero executed steps. The single-client acceptance
+probe is insufficient; an echo server can satisfy it. This project
+has not yet passed either against an actual guest.
 
-The actual Atto guest must (1) compile actor `state{}` + `critical`,
-(2) expose an unbuffered binary stdin/stdout capability without host
-protocol parsing, (3) implement the NATS frame parser, CONNECT auth and
-`SubjectRouterActor` subscription/delivery fanout, and (4) handle a
-session's lifecycle with bounded mailboxes and async I/O.
-
-Until a **real Atto process** drives the client in
-`tools/tcp-interop`, there is no end-to-end AttoNATS broker.
-Do not open public TCP ports, advertise compatibility or enable
-production JetStream. Even after this proof, a single Atto process with
-actor-owned sessions and per-tenant isolation is the production target:
-replace the per-session subprocess transport with an efficient
-runtime-native byte capability.
+Future production migration should replace the development byte/stdio
+host adapter with native capability-scoped asynchronous `std/net`
+listen/accept/read/write primitives while retaining guest-owned
+protocol and routing logic.

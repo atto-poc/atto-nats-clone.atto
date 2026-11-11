@@ -1,3 +1,5 @@
+use namespace cluster;
+
 // Raft state owner. No network I/O or disk writes under critical sections.
 // This is a skeleton; election quorum, snapshot and log consistency are TODO.
 define actor RaftGroupActor as

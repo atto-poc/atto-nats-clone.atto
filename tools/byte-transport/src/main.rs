@@ -1,5 +1,6 @@
 use atto_nats_byte_transport::{
-    ensure_loopback, serve, verify_guest_binary, Config, DEFAULT_SESSION_TIMEOUT,
+    ensure_loopback, multiplex::serve_multiplex, verify_guest_binary, Config,
+    DEFAULT_SESSION_TIMEOUT,
 };
 use std::env;
 use std::ffi::OsString;
@@ -33,9 +34,9 @@ fn run() -> Result<(), String> {
         max_accepts: None,
     };
     let listener = TcpListener::bind(address).map_err(|error| error.to_string())?;
-    eprintln!("ATTO_HOST_BYTE_TRANSPORT_READY={address}");
+    eprintln!("ATTO_HOST_BYTE_MULTIPLEX_READY={address}");
     eprintln!("ATTO_GUEST_EXECUTION_NOT_PROVEN_BY_TRANSPORT=true");
-    serve(listener, cfg).map_err(|error| error.to_string())
+    serve_multiplex(listener, cfg).map_err(|error| error.to_string())
 }
 
 fn main() -> ExitCode {

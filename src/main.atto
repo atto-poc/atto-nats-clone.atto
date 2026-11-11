@@ -1,3 +1,5 @@
+use namespace main;
+
 // AttoNATS application entrypoint — target AttoLang state/critical surface.
 // Pending real compiler execution and a native TCP accept capability.
 define actor BrokerSupervisor as
