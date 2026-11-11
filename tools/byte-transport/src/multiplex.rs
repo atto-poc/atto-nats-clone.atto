@@ -9,6 +9,7 @@ use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -190,6 +191,7 @@ fn start_socket_workers(
     timeout: Duration,
     sessions: &Sessions,
     guest_input: &SyncSender<Frame>,
+    fatal_ingress: &Arc<AtomicBool>,
 ) -> io::Result<()> {
     socket.set_read_timeout(Some(timeout))?;
     socket.set_write_timeout(Some(timeout))?;
@@ -209,15 +211,21 @@ fn start_socket_workers(
             },
         );
 
-    if guest_input
-        .send(Frame::control(FrameKind::Open, id))
-        .is_err()
-    {
+    // Never block the accept loop on a guest that stopped reading stdin.
+    // An OPEN frame MUST be admitted before workers begin reading the
+    // socket, or the session is torn down and the entire host fails closed.
+    if let Err(error) = guest_input.try_send(Frame::control(FrameKind::Open, id)) {
         remove_session(sessions, id)?;
-        return Err(io::Error::new(
-            io::ErrorKind::BrokenPipe,
-            "guest input closed",
-        ));
+        return Err(match error {
+            TrySendError::Full(_) => io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "guest ingress saturated while admitting a session",
+            ),
+            TrySendError::Disconnected(_) => io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "guest input closed",
+            ),
+        });
     }
 
     thread::spawn(move || {
@@ -231,25 +239,48 @@ fn start_socket_workers(
 
     let guest_input = guest_input.clone();
     let sessions = Arc::clone(sessions);
+    let fatal_ingress = Arc::clone(fatal_ingress);
     thread::spawn(move || {
         let mut buffer = [0_u8; 8192];
         loop {
             match inbound.read(&mut buffer) {
                 Ok(0) => {
-                    let _ = guest_input.send(Frame::control(FrameKind::EndInput, id));
+                    // A lost END_INPUT would leave a guest session open
+                    // indefinitely. Fail the whole bridge rather than
+                    // claiming a safely closed session.
+                    if guest_input
+                        .try_send(Frame::control(FrameKind::EndInput, id))
+                        .is_err()
+                    {
+                        fatal_ingress.store(true, Ordering::Release);
+                        let _ = remove_session(&sessions, id);
+                    }
                     break;
                 }
                 Ok(count) => {
+                    // Bounded fail-closed admission: no worker may block
+                    // forever on a guest that is not consuming stdin.
                     if guest_input
-                        .send(Frame::data(id, buffer[..count].to_vec()))
+                        .try_send(Frame::data(id, buffer[..count].to_vec()))
                         .is_err()
                     {
                         let _ = remove_session(&sessions, id);
+                        if guest_input
+                            .try_send(Frame::control(FrameKind::Close, id))
+                            .is_err()
+                        {
+                            fatal_ingress.store(true, Ordering::Release);
+                        }
                         break;
                     }
                 }
                 Err(_) => {
-                    let _ = guest_input.try_send(Frame::control(FrameKind::Close, id));
+                    if guest_input
+                        .try_send(Frame::control(FrameKind::Close, id))
+                        .is_err()
+                    {
+                        fatal_ingress.store(true, Ordering::Release);
+                    }
                     let _ = remove_session(&sessions, id);
                     break;
                 }
@@ -284,6 +315,7 @@ pub fn serve_multiplex(listener: TcpListener, cfg: Config) -> io::Result<()> {
         .take()
         .ok_or_else(|| invalid("guest stdout absent"))?;
     let sessions: Sessions = Arc::new(Mutex::new(BTreeMap::new()));
+    let fatal_ingress = Arc::new(AtomicBool::new(false));
     let (in_tx, in_rx): (SyncSender<Frame>, Receiver<Frame>) = mpsc::sync_channel(INGRESS_QUEUE);
     let input_pump = thread::spawn(move || -> io::Result<()> {
         for frame in in_rx {
@@ -304,6 +336,12 @@ pub fn serve_multiplex(listener: TcpListener, cfg: Config) -> io::Result<()> {
     let mut accepted = 0_usize;
     let mut next_session = 1_u64;
     let result = loop {
+        if fatal_ingress.load(Ordering::Acquire) {
+            break Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "lost mandatory guest session close/end-input event",
+            ));
+        }
         match done_rx.try_recv() {
             Ok(Ok(())) => {
                 break Err(io::Error::new(
@@ -344,7 +382,14 @@ pub fn serve_multiplex(listener: TcpListener, cfg: Config) -> io::Result<()> {
                     None => break Err(invalid("session ID exhausted")),
                 };
                 if let Err(error) =
-                    start_socket_workers(socket, id, cfg.session_timeout, &sessions, &in_tx)
+                    start_socket_workers(
+                        socket,
+                        id,
+                        cfg.session_timeout,
+                        &sessions,
+                        &in_tx,
+                        &fatal_ingress,
+                    )
                 {
                     break Err(error);
                 }
@@ -381,6 +426,42 @@ mod tests {
         let mut encoded = Vec::new();
         write_frame(&mut encoded, &frame).unwrap();
         assert_eq!(read_frame(&mut Cursor::new(encoded)).unwrap(), Some(frame));
+    }
+
+    #[test]
+    fn a_saturated_guest_ingress_never_blocks_socket_admission() {
+        let (tx, _rx) = mpsc::sync_channel(1);
+        tx.try_send(Frame::control(FrameKind::Open, 99)).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _client = TcpStream::connect(addr).unwrap();
+        let (socket, _) = listener.accept().unwrap();
+        let sessions: Sessions = Arc::new(Mutex::new(BTreeMap::new()));
+        let fatal = Arc::new(AtomicBool::new(false));
+        let result = start_socket_workers(
+            socket,
+            100,
+            Duration::from_secs(1),
+            &sessions,
+            &tx,
+            &fatal,
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(session_count(&sessions).unwrap(), 0);
+    }
+
+    #[test]
+    fn guest_rejects_unauthorized_directional_frame_kinds() {
+        let (tx, _rx) = mpsc::sync_channel(1);
+        let sessions: Sessions = Arc::new(Mutex::new(BTreeMap::new()));
+        let mut guest_output = Vec::new();
+        write_frame(&mut guest_output, &Frame::control(FrameKind::Open, 1)).unwrap();
+        assert_eq!(
+            guest_output_loop(&mut Cursor::new(guest_output), &sessions, &tx)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
     }
 
     #[test]
