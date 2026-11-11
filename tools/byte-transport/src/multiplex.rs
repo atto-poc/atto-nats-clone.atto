@@ -479,16 +479,13 @@ mod tests {
             },
         );
         let (guest_tx, _guest_rx) = mpsc::sync_channel(1);
-        guest_tx.try_send(Frame::control(FrameKind::Open, 1)).unwrap();
+        guest_tx
+            .try_send(Frame::control(FrameKind::Open, 1))
+            .unwrap();
         let fatal = Arc::new(AtomicBool::new(false));
         let mut guest_output = Vec::new();
         write_frame(&mut guest_output, &Frame::data(42, vec![0, 255])).unwrap();
-        let _ = guest_output_loop(
-            &mut Cursor::new(guest_output),
-            &sessions,
-            &guest_tx,
-            &fatal,
-        );
+        let _ = guest_output_loop(&mut Cursor::new(guest_output), &sessions, &guest_tx, &fatal);
         assert!(fatal.load(Ordering::Acquire));
         assert_eq!(session_count(&sessions).unwrap(), 0);
     }
