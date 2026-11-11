@@ -1,3 +1,5 @@
+use namespace security;
+
 // Admission accounting is separate from actual network/kernel resource
 // limits. Use fail-closed quotas and release exactly once on teardown.
 define actor QuotaActor as
