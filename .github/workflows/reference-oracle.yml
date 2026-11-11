@@ -22,6 +22,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           echo "EXACT_HEAD_COMMIT=$EXPECTED_HEAD"
           echo "EXACT_HEAD_TREE=$(git rev-parse HEAD^{tree})"
+      - name: Verify Atto namespace directives
+        run: bash ci/check-atto-namespaces.sh
       - uses: dtolnay/rust-toolchain@stable
       - name: Cargo formatting (Rust-only tools)
         run: |
