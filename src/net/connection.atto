@@ -1,3 +1,5 @@
+use namespace net;
+
 // AttoNATS connection state owner. Raw TCP byte-I/O is a primitive host
 // capability (tools/byte-transport); only Atto may parse NATS and route.
 // This is a guarded state transition substrate, NOT a live socket session.
