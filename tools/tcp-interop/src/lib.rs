@@ -130,6 +130,78 @@ pub fn probe(address: SocketAddr) -> ProbeResult<()> {
     Ok(())
 }
 
+
+fn connect_and_ping(
+    address: SocketAddr,
+) -> ProbeResult<(TcpStream, BufReader<TcpStream>)> {
+    let mut writer = TcpStream::connect_timeout(&address, TIMEOUT)
+        .map_err(|error| format!("could not connect to {address}: {error}"))?;
+    writer
+        .set_read_timeout(Some(TIMEOUT))
+        .map_err(|error| error.to_string())?;
+    writer
+        .set_write_timeout(Some(TIMEOUT))
+        .map_err(|error| error.to_string())?;
+    let mut reader = BufReader::new(writer.try_clone().map_err(|error| error.to_string())?);
+    validate_info(&read_crlf_line(&mut reader)?)?;
+    send(
+        &mut writer,
+        b"CONNECT {\\\"verbose\\\":false,\\\"pedantic\\\":true,\\\"headers\\\":true}\\r\\nPING\\r\\n",
+    )?;
+    expect_pong(&mut reader)?;
+    Ok((writer, reader))
+}
+
+/// Real two-client routing gate. A self-echo server, isolated per-client
+/// subprocesses, or Rust fixture cannot pass this test by accident.
+/// Run ONLY against a separately attested executable Atto broker.
+pub fn probe_two_clients(address: SocketAddr) -> ProbeResult<()> {
+    let (mut subscriber, mut inbound) = connect_and_ping(address)?;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos();
+    let prefix = format!("atto.multiclient.{}.{}", std::process::id(), nanos);
+    let subject = format!("{prefix}.one");
+    let wildcard = format!("{prefix}.*");
+    let sid = 707_u64;
+
+    send(
+        &mut subscriber,
+        format!("SUB {wildcard} {sid}\\r\\nPING\\r\\n").as_bytes(),
+    )?;
+    expect_pong(&mut inbound)?;
+
+    let (mut publisher, mut publisher_inbound) = connect_and_ping(address)?;
+    let payload = [0_u8, 255_u8, 13_u8, 10_u8, b'A', b'B'];
+    send(
+        &mut publisher,
+        format!("PUB {subject} {}\\r\\n", payload.len()).as_bytes(),
+    )?;
+    send(&mut publisher, &payload)?;
+    send(&mut publisher, b"\\r\\nPING\\r\\n")?;
+    expect_pong(&mut publisher_inbound)?;
+    expected_message(&mut inbound, &subject, sid, &payload)?;
+
+    // Unsubscribe must have taken effect before the second publish.
+    send(
+        &mut subscriber,
+        format!("UNSUB {sid}\\r\\nPING\\r\\n").as_bytes(),
+    )?;
+    expect_pong(&mut inbound)?;
+    send(
+        &mut publisher,
+        format!("PUB {subject} {}\\r\\n", payload.len()).as_bytes(),
+    )?;
+    send(&mut publisher, &payload)?;
+    send(&mut publisher, b"\\r\\nPING\\r\\n")?;
+    expect_pong(&mut publisher_inbound)?;
+    send(&mut subscriber, b"PING\\r\\n")?;
+    // An unwanted MSG must not be silently skipped to find the PONG.
+    expect_pong(&mut inbound)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
