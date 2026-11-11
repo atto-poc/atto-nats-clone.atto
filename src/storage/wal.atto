@@ -1,3 +1,5 @@
+use namespace storage;
+
 // Single actor owns WAL ordering. Disk writes are async tasks outside
 // critical methods; no broker publish is acknowledged by this scaffold.
 define actor WalWriterActor as
