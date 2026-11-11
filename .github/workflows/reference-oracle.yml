@@ -12,6 +12,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact PR head commit and source tree
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          echo "EXACT_HEAD_COMMIT=$EXPECTED_HEAD"
+          echo "EXACT_HEAD_TREE=$(git rev-parse HEAD^{tree})"
       - uses: dtolnay/rust-toolchain@stable
       - name: Cargo formatting (Rust-only tools)
         run: |
@@ -37,4 +47,4 @@ jobs:
           echo "ATTO_COMPILER_EXECUTED=false"
           echo "ATTO_GUEST_EXECUTED=false"
           echo "REAL_ATTO_TCP_BROKER_VERIFIED=false"
-          echo "SOURCE_SHA=$GITHUB_SHA"
+          echo "SOURCE_SHA=$(git rev-parse HEAD)"
