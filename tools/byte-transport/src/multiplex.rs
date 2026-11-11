@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -221,10 +221,9 @@ fn start_socket_workers(
                 io::ErrorKind::WouldBlock,
                 "guest ingress saturated while admitting a session",
             ),
-            TrySendError::Disconnected(_) => io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "guest input closed",
-            ),
+            TrySendError::Disconnected(_) => {
+                io::Error::new(io::ErrorKind::BrokenPipe, "guest input closed")
+            }
         });
     }
 
@@ -381,16 +380,14 @@ pub fn serve_multiplex(listener: TcpListener, cfg: Config) -> io::Result<()> {
                     Some(value) => value,
                     None => break Err(invalid("session ID exhausted")),
                 };
-                if let Err(error) =
-                    start_socket_workers(
-                        socket,
-                        id,
-                        cfg.session_timeout,
-                        &sessions,
-                        &in_tx,
-                        &fatal_ingress,
-                    )
-                {
+                if let Err(error) = start_socket_workers(
+                    socket,
+                    id,
+                    cfg.session_timeout,
+                    &sessions,
+                    &in_tx,
+                    &fatal_ingress,
+                ) {
                     break Err(error);
                 }
             }
@@ -438,14 +435,8 @@ mod tests {
         let (socket, _) = listener.accept().unwrap();
         let sessions: Sessions = Arc::new(Mutex::new(BTreeMap::new()));
         let fatal = Arc::new(AtomicBool::new(false));
-        let result = start_socket_workers(
-            socket,
-            100,
-            Duration::from_secs(1),
-            &sessions,
-            &tx,
-            &fatal,
-        );
+        let result =
+            start_socket_workers(socket, 100, Duration::from_secs(1), &sessions, &tx, &fatal);
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::WouldBlock);
         assert_eq!(session_count(&sessions).unwrap(), 0);
     }
