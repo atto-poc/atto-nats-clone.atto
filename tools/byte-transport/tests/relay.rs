@@ -44,7 +44,7 @@ fn non_guest_hash_is_rejected_by_admission() {
 #[test]
 fn matching_binary_hash_admits_only_byte_transport_not_atto_provenance() {
     let binary = PathBuf::from(env!("CARGO_BIN_EXE_echo_fixture"));
-    let digest = std::process::Command::new("sha256sum")
+    let digest = std::process::Command::new("/usr/bin/sha256sum")
         .arg(&binary)
         .output()
         .unwrap();

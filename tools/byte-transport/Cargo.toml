@@ -17,3 +17,14 @@ name = "echo_fixture"
 path = "src/bin/echo_fixture.rs"
 
 [dependencies]
+
+[features]
+live-atto-guest = []
+
+[dev-dependencies]
+atto-nats-tcp-interop = { path = "../tcp-interop" }
+
+[[test]]
+name = "live_atto_guest"
+path = "tests/live_atto_guest.rs"
+required-features = ["live-atto-guest"]
