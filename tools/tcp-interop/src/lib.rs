@@ -174,7 +174,9 @@ mod tests {
             socket
                 .write_all(b"INFO {\"server_id\":\"rust-test-fixture\"}\r\n")
                 .unwrap();
-            assert!(read_crlf_line(&mut socket).unwrap().starts_with("CONNECT {"));
+            assert!(read_crlf_line(&mut socket)
+                .unwrap()
+                .starts_with("CONNECT {"));
             assert_eq!(read_crlf_line(&mut socket).unwrap(), "PING");
             socket.write_all(b"PONG\r\n").unwrap();
             let sub = read_crlf_line(&mut socket).unwrap();
