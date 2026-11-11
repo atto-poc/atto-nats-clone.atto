@@ -130,10 +130,7 @@ pub fn probe(address: SocketAddr) -> ProbeResult<()> {
     Ok(())
 }
 
-
-fn connect_and_ping(
-    address: SocketAddr,
-) -> ProbeResult<(TcpStream, BufReader<TcpStream>)> {
+fn connect_and_ping(address: SocketAddr) -> ProbeResult<(TcpStream, BufReader<TcpStream>)> {
     let mut writer = TcpStream::connect_timeout(&address, TIMEOUT)
         .map_err(|error| format!("could not connect to {address}: {error}"))?;
     writer
@@ -146,7 +143,7 @@ fn connect_and_ping(
     validate_info(&read_crlf_line(&mut reader)?)?;
     send(
         &mut writer,
-        b"CONNECT {\\\"verbose\\\":false,\\\"pedantic\\\":true,\\\"headers\\\":true}\\r\\nPING\\r\\n",
+        b"CONNECT {\"verbose\":false,\"pedantic\":true,\"headers\":true}\r\nPING\r\n",
     )?;
     expect_pong(&mut reader)?;
     Ok((writer, reader))
@@ -168,7 +165,7 @@ pub fn probe_two_clients(address: SocketAddr) -> ProbeResult<()> {
 
     send(
         &mut subscriber,
-        format!("SUB {wildcard} {sid}\\r\\nPING\\r\\n").as_bytes(),
+        format!("SUB {wildcard} {sid}\r\nPING\r\n").as_bytes(),
     )?;
     expect_pong(&mut inbound)?;
 
@@ -176,27 +173,27 @@ pub fn probe_two_clients(address: SocketAddr) -> ProbeResult<()> {
     let payload = [0_u8, 255_u8, 13_u8, 10_u8, b'A', b'B'];
     send(
         &mut publisher,
-        format!("PUB {subject} {}\\r\\n", payload.len()).as_bytes(),
+        format!("PUB {subject} {}\r\n", payload.len()).as_bytes(),
     )?;
     send(&mut publisher, &payload)?;
-    send(&mut publisher, b"\\r\\nPING\\r\\n")?;
+    send(&mut publisher, b"\r\nPING\r\n")?;
     expect_pong(&mut publisher_inbound)?;
     expected_message(&mut inbound, &subject, sid, &payload)?;
 
     // Unsubscribe must have taken effect before the second publish.
     send(
         &mut subscriber,
-        format!("UNSUB {sid}\\r\\nPING\\r\\n").as_bytes(),
+        format!("UNSUB {sid}\r\nPING\r\n").as_bytes(),
     )?;
     expect_pong(&mut inbound)?;
     send(
         &mut publisher,
-        format!("PUB {subject} {}\\r\\n", payload.len()).as_bytes(),
+        format!("PUB {subject} {}\r\n", payload.len()).as_bytes(),
     )?;
     send(&mut publisher, &payload)?;
-    send(&mut publisher, b"\\r\\nPING\\r\\n")?;
+    send(&mut publisher, b"\r\nPING\r\n")?;
     expect_pong(&mut publisher_inbound)?;
-    send(&mut subscriber, b"PING\\r\\n")?;
+    send(&mut subscriber, b"PING\r\n")?;
     // An unwanted MSG must not be silently skipped to find the PONG.
     expect_pong(&mut inbound)?;
     Ok(())
