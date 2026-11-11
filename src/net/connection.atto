@@ -1,3 +1,5 @@
+use namespace net;
+
 // One actor per client session. Async reader/writer tasks must own separate
 // borrowed capabilities. Never send a TcpConnection as arbitrary actor mail.
 define actor ConnectionActor as
