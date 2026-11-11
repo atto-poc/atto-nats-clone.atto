@@ -31,18 +31,27 @@ fn exact_sha(value: &str, digits: usize) -> bool {
 #[test]
 fn actual_atto_process_passes_binary_nats_core_socket_exchange() {
     let guest_path = PathBuf::from(required("ATTO_NATS_GUEST_BINARY"));
-    assert!(guest_path.is_absolute(), "guest binary path must be absolute");
+    assert!(
+        guest_path.is_absolute(),
+        "guest binary path must be absolute"
+    );
     let sha256 = required("ATTO_NATS_GUEST_SHA256");
     let compiler_sha = required("ATTO_NATS_COMPILER_SHA");
     let source_sha = required("ATTO_NATS_SOURCE_SHA");
     assert!(exact_sha(&sha256, 64), "invalid guest digest pin");
     assert!(exact_sha(&compiler_sha, 40), "invalid compiler commit pin");
-    assert!(exact_sha(&source_sha, 40), "invalid Atto application commit pin");
+    assert!(
+        exact_sha(&source_sha, 40),
+        "invalid Atto application commit pin"
+    );
 
     // An externally reviewed provenance receipt is separately mandatory;
     // simply providing a text file cannot verify its signature or claims.
     let provenance = PathBuf::from(required("ATTO_NATS_PROVENANCE_RECEIPT"));
-    assert!(provenance.is_file(), "missing independent provenance receipt");
+    assert!(
+        provenance.is_file(),
+        "missing independent provenance receipt"
+    );
     let receipt_data = std::fs::read_to_string(provenance).unwrap();
     assert!(receipt_data.contains(&compiler_sha));
     assert!(receipt_data.contains(&sha256));

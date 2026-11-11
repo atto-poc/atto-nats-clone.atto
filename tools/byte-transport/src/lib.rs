@@ -50,7 +50,9 @@ fn invalid(message: &str) -> io::Error {
 
 pub fn ensure_loopback(address: SocketAddr) -> io::Result<()> {
     if !address.ip().is_loopback() {
-        return Err(invalid("public/non-loopback listener forbidden until TLS and auth"));
+        return Err(invalid(
+            "public/non-loopback listener forbidden until TLS and auth",
+        ));
     }
     Ok(())
 }
@@ -61,7 +63,9 @@ pub fn verify_guest_binary(
     compiler_source_sha: &str,
 ) -> io::Result<()> {
     if compiler_source_sha.len() != 40
-        || !compiler_source_sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !compiler_source_sha
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
         || compiler_source_sha.bytes().all(|byte| byte == b'0')
     {
         return Err(invalid("exact compiler source SHA must be nonzero 40-hex"));
@@ -77,7 +81,9 @@ pub fn verify_guest_binary(
         return Err(invalid("guest binary must be a regular non-symlink file"));
     }
     // Explicit host utility invocation; NO shell and no network access.
-    let digest = Command::new("/usr/bin/sha256sum").arg(guest_binary).output()?;
+    let digest = Command::new("/usr/bin/sha256sum")
+        .arg(guest_binary)
+        .output()?;
     if !digest.status.success() {
         return Err(invalid("sha256sum failed"));
     }
@@ -236,7 +242,9 @@ mod tests {
     #[test]
     fn hashes_and_compiler_pins_cannot_be_placeholders() {
         let missing = Path::new("/nonexistent/atto-guest");
-        assert!(verify_guest_binary(missing, "0".repeat(64).as_str(), "f".repeat(40).as_str()).is_err());
+        assert!(
+            verify_guest_binary(missing, "0".repeat(64).as_str(), "f".repeat(40).as_str()).is_err()
+        );
         assert!(verify_guest_binary(missing, "f".repeat(64).as_str(), "main").is_err());
     }
 }
