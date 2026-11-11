@@ -1,3 +1,5 @@
+use namespace guest;
+
 // Atto native NIO2 guest: first TCP wire milestone ONLY (not a broker).
 // Stateless transient TCP reader; broker persistent state stays in state{}
 // with critical mutations. Loopback, one client, six-byte PING only.
