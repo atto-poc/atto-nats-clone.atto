@@ -1,3 +1,5 @@
+use namespace shards;
+
 // Stable hash-based placement requires a versioned map and controlled migration.
 // This file reserves the AttoLang algorithm entrypoint; verified deterministic
 // reference fixtures live in the Rust oracle.

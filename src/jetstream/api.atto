@@ -1,3 +1,5 @@
+use namespace jetstream;
+
 // JetStream API requests must be handled as real NATS request/reply subjects.
 // This module intentionally does not claim full API implementation.
 pub fnc is_jetstream_api_subject(String subject): bool {
