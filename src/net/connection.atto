@@ -1,42 +1,106 @@
-// One actor per client session. Async reader/writer tasks must own separate
-// borrowed capabilities. Never send a TcpConnection as arbitrary actor mail.
+use namespace net;
+
+// AttoNATS connection state owner. Raw TCP byte-I/O is a primitive host
+// capability (tools/byte-transport); only Atto may parse NATS and route.
+// This is a guarded state transition substrate, NOT a live socket session.
+// Reader/writer tasks must not borrow state across await boundaries.
 define actor ConnectionActor as
   state {
+    // 0=awaiting CONNECT; 1=authenticated; 2=closed.
+    let int phase = 0;
     let int received_commands = 0;
+    let int active_subscriptions = 0;
     let int queued_output_bytes = 0;
-    let bool connected = false;
-    let bool closed = false;
+    let int max_subscriptions = 2048;
+    let int max_outbound_bytes = 1048576;
+    let int generation = 1;
   }
 
-  critical mark_connected(): void {
+  // Caller must verify the parsed CONNECT credentials/permissions BEFORE
+  // entering this critical method. A valid transport socket != auth.
+  critical mark_authenticated(): bool {
+    let bool changed = false;
     self.handle_state(|mut s| -> {
-      s.connected = true;
+      if s.phase == 0 then
+        s.phase = 1;
+        changed = true;
+      fi
+    });
+    return changed;
+  }
+
+  critical admit_command(): bool {
+    let bool accepted = false;
+    self.handle_state(|mut s| -> {
+      if s.phase == 1 then
+        s.received_commands = s.received_commands + 1;
+        accepted = true;
+      fi
+    });
+    return accepted;
+  }
+
+  critical subscribe(): bool {
+    let bool accepted = false;
+    self.handle_state(|mut s| -> {
+      if s.phase == 1 and s.active_subscriptions < s.max_subscriptions then
+        s.active_subscriptions = s.active_subscriptions + 1;
+        accepted = true;
+      fi
+    });
+    return accepted;
+  }
+
+  critical unsubscribe(): void {
+    self.handle_state(|mut s| -> {
+      if s.active_subscriptions > 0 then
+        s.active_subscriptions = s.active_subscriptions - 1;
+      fi
     });
     return;
   }
 
-  critical admit_command(): void {
+  critical reserve_output(int requested_bytes): bool {
+    let bool accepted = false;
     self.handle_state(|mut s| -> {
-      s.received_commands = s.received_commands + 1;
+      if s.phase == 1 and requested_bytes >= 0 and
+         requested_bytes <= s.max_outbound_bytes - s.queued_output_bytes then
+        s.queued_output_bytes = s.queued_output_bytes + requested_bytes;
+        accepted = true;
+      fi
     });
-    return;
+    return accepted;
+  }
+
+  critical complete_output(int sent_bytes, int observed_generation): bool {
+    let bool accepted = false;
+    self.handle_state(|mut s| -> {
+      if s.phase == 1 and observed_generation == s.generation and
+         sent_bytes >= 0 and sent_bytes <= s.queued_output_bytes then
+        s.queued_output_bytes = s.queued_output_bytes - sent_bytes;
+        accepted = true;
+      fi
+    });
+    return accepted;
   }
 
   critical close_session(): void {
     self.handle_state(|mut s| -> {
-      s.closed = true;
+      if s.phase != 2 then
+        s.phase = 2;
+        s.generation = s.generation + 1;
+        s.active_subscriptions = 0;
+        s.queued_output_bytes = 0;
+      fi
     });
     return;
   }
 
   receive(ActorMail<int> mail): void {
-    if mail.value == 1 then
-      self.mark_connected();
-    elif mail.value == 2 then
-      self.admit_command();
-    elif mail.value == 3 then
+    if mail.value == -1 then
       self.close_session();
     fi
+    // Real byte/ADT mailbox ingress must replace this integer-only scaffold.
     return;
   }
 end

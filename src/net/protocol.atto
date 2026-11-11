@@ -1,3 +1,5 @@
+use namespace net;
+
 // NATS binary frame semantics. The independent Rust oracle exercises
 // partial TCP frames, CRLF and size budgets until raw byte-I/O is wired into
 // this source module. Never parse NATS message bodies as UTF-8.
