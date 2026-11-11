@@ -1,4 +1,4 @@
-use namespace core;
+use namespace jetstream;
 
 // JetStream API requests must be handled as real NATS request/reply subjects.
 // This module intentionally does not claim full API implementation.
