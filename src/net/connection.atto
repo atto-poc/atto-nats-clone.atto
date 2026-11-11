@@ -9,6 +9,9 @@ define actor ConnectionActor as
     let int received_commands = 0;
     let int active_subscriptions = 0;
     let int queued_output_bytes = 0;
+    let bool pending_publish = false;
+    let int pending_payload_bytes = 0;
+    let int max_payload_bytes = 1048576;
     let int max_subscriptions = 2048;
     let int max_outbound_bytes = 1048576;
     let int generation = 1;
@@ -58,6 +61,52 @@ define actor ConnectionActor as
     return;
   }
 
+  // The parser must consume the complete NATS wire header and validate
+  // subject/ACL/reply/length before calling this transition. Body bytes
+  // remain opaque and are never converted to a String.
+  critical begin_publish(int payload_bytes, int expected_generation): bool {
+    let bool accepted = false;
+    self.handle_state(|mut s| -> {
+      if s.phase == 1 and !s.pending_publish and
+         expected_generation == s.generation and
+         payload_bytes >= 0 and payload_bytes <= s.max_payload_bytes then
+        s.pending_publish = true;
+        s.pending_payload_bytes = payload_bytes;
+        accepted = true;
+      fi
+    });
+    return accepted;
+  }
+
+  // Commit only the exact body size in the SAME actor incarnation. A
+  // fragmented or malformed body must not partially route any message.
+  critical finish_publish(int received_bytes, int expected_generation): bool {
+    let bool committed = false;
+    self.handle_state(|mut s| -> {
+      if s.phase == 1 and s.pending_publish and
+         expected_generation == s.generation and
+         received_bytes == s.pending_payload_bytes then
+        s.pending_publish = false;
+        s.pending_payload_bytes = 0;
+        committed = true;
+      fi
+    });
+    return committed;
+  }
+
+  critical abort_publish(int expected_generation): bool {
+    let bool aborted = false;
+    self.handle_state(|mut s| -> {
+      if s.phase == 1 and s.pending_publish and
+         expected_generation == s.generation then
+        s.pending_publish = false;
+        s.pending_payload_bytes = 0;
+        aborted = true;
+      fi
+    });
+    return aborted;
+  }
+
   critical reserve_output(int requested_bytes): bool {
     let bool accepted = false;
     self.handle_state(|mut s| -> {
@@ -89,6 +138,8 @@ define actor ConnectionActor as
         s.generation = s.generation + 1;
         s.active_subscriptions = 0;
         s.queued_output_bytes = 0;
+        s.pending_publish = false;
+        s.pending_payload_bytes = 0;
       fi
     });
     return;

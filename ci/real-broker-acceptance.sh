@@ -7,6 +7,7 @@ set -euo pipefail
 : "${ATTO_GUEST_SHA256:?64-hex SHA-256 of that executable}"
 : "${ATTO_COMPILER_SOURCE_SHA:?40-hex compiler source commit}"
 : "${ATTO_APPLICATION_HEAD_SHA:?40-hex AttoNATS exact source commit}"
+: "${ATTO_NATS_PROVENANCE_RECEIPT:?independently verified real Atto guest provenance receipt}"
 
 cd "$(dirname "$0")/.."
 
@@ -25,6 +26,19 @@ if [[ ! -f "${ATTO_GUEST_BINARY}" || -L "${ATTO_GUEST_BINARY}" ]]; then
   echo "Guest executable missing or symlinked" >&2
   exit 1
 fi
+if [[ ! -f "${ATTO_NATS_PROVENANCE_RECEIPT}" || -L "${ATTO_NATS_PROVENANCE_RECEIPT}" ]]; then
+  echo "Externally verified provenance receipt required" >&2
+  exit 1
+fi
+# A text receipt is NOT a cryptographic verifier. Validate its signer/job,
+# exact source commit/tree and binary digest independently before invoking
+# this script, and reject untrusted/self-asserted provenance.
+for expected in "${ATTO_GUEST_SHA256}" "${ATTO_COMPILER_SOURCE_SHA}" "${ATTO_APPLICATION_HEAD_SHA}"; do
+  if ! grep -Fq -- "${expected}" "${ATTO_NATS_PROVENANCE_RECEIPT}"; then
+    echo "Provenance receipt does not identify the exact guest inputs" >&2
+    exit 1
+  fi
+done
 if ! command -v setsid >/dev/null || ! command -v sha256sum >/dev/null; then
   echo "Linux setsid and sha256sum required for process-group cleanup" >&2
   exit 1

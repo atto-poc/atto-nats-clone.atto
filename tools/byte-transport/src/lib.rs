@@ -86,7 +86,9 @@ pub fn verify_guest_binary(
         return Err(invalid("guest binary must be a regular non-symlink file"));
     }
     // Explicit host utility invocation; NO shell and no network access.
-    let digest = Command::new("sha256sum").arg(guest_binary).output()?;
+    let digest = Command::new("/usr/bin/sha256sum")
+        .arg(guest_binary)
+        .output()?;
     if !digest.status.success() {
         return Err(invalid("sha256sum failed"));
     }
