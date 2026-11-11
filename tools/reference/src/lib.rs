@@ -377,6 +377,38 @@ mod tests {
         assert_eq!(crc32(b"123456789"), 0xcbf43926);
     }
 
+
+    #[test]
+    fn actor_mutation_source_contract_is_preserved() {
+        fn check(directory: &std::path::Path, seen: &mut usize) {
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    check(&path, seen);
+                } else if path.extension().is_some_and(|ext| ext == "atto") {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    if source.contains("define actor ") {
+                        *seen += 1;
+                        assert!(
+                            source.contains("state {"),
+                            "{} must own mutable state in state{{}}",
+                            path.display()
+                        );
+                        assert!(
+                            source.contains("critical "),
+                            "{} must protect mutation with critical methods",
+                            path.display()
+                        );
+                    }
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
+        let mut seen = 0;
+        check(&root, &mut seen);
+        assert!(seen >= 7, "expected the complete actor foundation");
+    }
+
     #[test]
     fn refuses_unbounded_control_lines_and_frames() {
         let mut decoder = Decoder::new();
