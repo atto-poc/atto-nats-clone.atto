@@ -1,5 +1,3 @@
-pub mod multiplex;
-
 //! Minimal byte-only transport boundary for a guest NATS broker.
 //!
 //! IMPORTANT: The Rust adapter is NOT a NATS broker. It knows no NATS grammar,
@@ -7,6 +5,11 @@ pub mod multiplex;
 //! It relays raw socket bytes to/from a separate executable's stdin/stdout.
 //! Production admission additionally requires independently proven guest
 //! executable provenance and a verified Atto broker implementation.
+//!
+//! The CLI selects the single-guest multiplexed transport. The old per-session
+//! `serve` function remains only for reference/testing and is not a broker.
+
+pub mod multiplex;
 
 use std::ffi::OsString;
 use std::io::{self, Read, Write};

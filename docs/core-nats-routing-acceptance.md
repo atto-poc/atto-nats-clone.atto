@@ -14,11 +14,13 @@ connection**. Even with a correct single-client PING/MSG echo, it cannot
 route across two independent clients via a common in-memory actor unless
 a separate (unimplemented) cross-process coordinator exists.
 
-The next host transport iteration must launch **one Atto guest process for
-the broker** and multiplex distinct session IDs over binary byte frames,
-or expose a native raw TCP listener capability within the Atto runtime.
-Only the Atto guest may interpret NATS control lines, route subjects,
-enforce ACLs, and own subscriptions.
+The host adapter in this stacked PR now launches **one process for the
+broker** and multiplexes distinct session IDs through bounded binary frames
+(`tools/byte-transport/src/multiplex.rs`). This is only a socket/stdio
+capability: the actual Atto guest executable, binary stdin/stdout port,
+NATS protocol parser and actor router have **not** been implemented or
+executed. Only Atto may interpret NATS control lines, route subjects,
+enforce ACLs and own subscriptions.
 
 ## Acceptance gates
 

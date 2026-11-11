@@ -8,9 +8,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{
-    self, Receiver, SyncSender, TryRecvError, TrySendError,
-};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -95,9 +93,10 @@ pub fn read_frame<R: Read>(input: &mut R) -> io::Result<Option<Frame>> {
     let kind = FrameKind::from_byte(start[0])?;
     let mut fixed = [0_u8; 12];
     input.read_exact(&mut fixed)?;
-    let session = u64::from_le_bytes(fixed[0..8].try_into().map_err(|_| invalid("session"))?);
-    let length =
-        u32::from_le_bytes(fixed[8..12].try_into().map_err(|_| invalid("length"))?) as usize;
+    let session_bytes: [u8; 8] = fixed[0..8].try_into().map_err(|_| invalid("session"))?;
+    let length_bytes: [u8; 4] = fixed[8..12].try_into().map_err(|_| invalid("length"))?;
+    let session = u64::from_le_bytes(session_bytes);
+    let length = u32::from_le_bytes(length_bytes) as usize;
     if length > MAX_FRAME_BYTES {
         return Err(invalid("oversized transport payload"));
     }
@@ -343,6 +342,9 @@ pub fn serve_multiplex(listener: TcpListener, cfg: Config) -> io::Result<()> {
         }
     };
     if let Ok(mut guard) = sessions.lock() {
+        for session in guard.values() {
+            let _ = session.socket.shutdown(Shutdown::Both);
+        }
         guard.clear();
     }
     drop(in_tx);
