@@ -13,7 +13,8 @@ define actor StreamActor as
   critical reserve_append(): int {
     let int reserved = 0;
     self.handle_state(|mut s| -> {
-      if s.writable then
+      // Admit only one uncommitted append until ordered WAL coordination exists.
+      if s.writable and s.pending_count == 0 then
         reserved = s.next_sequence;
         s.next_sequence = s.next_sequence + 1;
         s.pending_count = s.pending_count + 1;
@@ -25,13 +26,21 @@ define actor StreamActor as
   critical commit_append(int seq, int term): bool {
     let bool accepted = false;
     self.handle_state(|mut s| -> {
-      if s.writable and term == s.leader_term and seq == s.committed_sequence + 1 then
+      if s.writable and term == s.leader_term and s.pending_count == 1 and seq == s.committed_sequence + 1 then
         s.committed_sequence = seq;
         s.pending_count = s.pending_count - 1;
         accepted = true;
       fi
     });
     return accepted;
+  }
+
+  critical abort_inflight(): void {
+    // Never reuse an uncertain sequence; recovery must reconcile the WAL.
+    self.handle_state(|mut s| -> {
+      s.writable = false;
+    });
+    return;
   }
 
   critical fence_leader(): void {
