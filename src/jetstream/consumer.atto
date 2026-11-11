@@ -1,43 +1,60 @@
-// Durable consumer cursor and redelivery state must be persisted; this
-// actor is an initial state machine only, NOT a complete JetStream consumer.
+// AttoNATS durable-consumer state machine foundation.
+//
+// SAFETY: fail closed with a single outstanding delivery until the real
+// sparse ACK-set + durable checkpoint algorithm is implemented. A future,
+// duplicated, stale-generation or wrong-sequence ACK must not advance the
+// durable floor. A consumer must not bypass this via an ordinary actor field.
+//
+// Async delivery, timeout/retry, disk persistence and actor mailbox admission
+// are not yet wired. Rust broker_model::AckLedger proves the target multi-flight
+// state-machine behavior separately; it does NOT make this actor guest-verified.
 define actor ConsumerActor as
   state {
     let int next_delivery_sequence = 1;
     let int ack_floor = 0;
-    let int in_flight = 0;
-    let int max_ack_pending = 1000;
+    let int pending_sequence = 0;
     let int generation = 1;
   }
 
-  critical try_admit_delivery(): bool {
-    let bool admitted = false;
+  critical reserve_delivery(): int {
+    let int reserved = 0;
     self.handle_state(|mut s| -> {
-      if s.in_flight < s.max_ack_pending then
-        s.in_flight = s.in_flight + 1;
+      if s.pending_sequence == 0 then
+        reserved = s.next_delivery_sequence;
         s.next_delivery_sequence = s.next_delivery_sequence + 1;
-        admitted = true;
+        s.pending_sequence = reserved;
       fi
     });
-    return admitted;
+    return reserved;
   }
 
-  critical acknowledge(int sequence, int generation): bool {
+  critical acknowledge(int sequence, int observed_generation): bool {
     let bool accepted = false;
     self.handle_state(|mut s| -> {
-      if generation == s.generation and sequence > s.ack_floor and s.in_flight > 0 then
-        // A real implementation tracks sparse pending ACKs: this simple
-        // monotonic floor is intentionally NOT used for production delivery.
+      if observed_generation == s.generation and
+         s.pending_sequence > 0 and sequence == s.pending_sequence then
         s.ack_floor = sequence;
-        s.in_flight = s.in_flight - 1;
+        s.pending_sequence = 0;
         accepted = true;
       fi
     });
     return accepted;
   }
 
+  critical fence_generation(): void {
+    // Do not erase the pending delivery: after restart it must be replayed
+    // from durable consumer state with a fresh generation.
+    self.handle_state(|mut s| -> {
+      s.generation = s.generation + 1;
+    });
+    return;
+  }
+
   receive(ActorMail<int> mail): void {
     if mail.value == 1 then
-      self.try_admit_delivery();
+      self.reserve_delivery();
+    elif mail.value == -1 then
+      self.fence_generation();
     fi
     return;
   }

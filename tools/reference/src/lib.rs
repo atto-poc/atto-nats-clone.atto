@@ -2,6 +2,8 @@
 //! This is NOT the AttoNATS server: it never opens a listening socket.
 //! Passing tests here is not Atto guest/compiler/NativeAOT evidence.
 
+pub mod broker_model;
+
 const MAX_CONTROL_LINE: usize = 4096;
 const MAX_PAYLOAD: usize = 1_048_576;
 const MAX_BUFFER: usize = 2_097_152;
@@ -10,6 +12,7 @@ const MAX_BUFFER: usize = 2_097_152;
 pub enum Error {
     Limit,
     InvalidCommand,
+    Poisoned,
     InvalidLength,
     InvalidSubject,
     BadTerminator,
@@ -32,6 +35,7 @@ pub enum Frame {
 #[derive(Default)]
 pub struct Decoder {
     buffer: Vec<u8>,
+    poisoned: bool,
 }
 
 impl Decoder {
@@ -40,6 +44,18 @@ impl Decoder {
     }
 
     pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<Frame>, Error> {
+        if self.poisoned {
+            return Err(Error::Poisoned);
+        }
+        let result = self.parse(bytes);
+        if result.is_err() {
+            self.poisoned = true;
+            self.buffer.clear();
+        }
+        result
+    }
+
+    fn parse(&mut self, bytes: &[u8]) -> Result<Vec<Frame>, Error> {
         if bytes.len() > MAX_BUFFER.saturating_sub(self.buffer.len()) {
             return Err(Error::Limit);
         }
@@ -62,7 +78,13 @@ impl Decoder {
                 return Err(Error::InvalidCommand);
             }
             let op = tokens[0].to_ascii_uppercase();
+            if line.chars().any(char::is_control) {
+                return Err(Error::InvalidCommand);
+            }
             if op != "PUB" && op != "HPUB" {
+                if !valid_client_command(line, &tokens, &op) {
+                    return Err(Error::InvalidCommand);
+                }
                 let control = self.buffer.drain(..line_end + 2).collect();
                 frames.push(Frame::Control(control));
                 continue;
@@ -133,6 +155,39 @@ impl Decoder {
     }
 }
 
+fn valid_sid(text: &str) -> bool {
+    text.parse::<u64>().is_ok_and(|sid| sid > 0)
+}
+
+fn valid_queue_name(queue: &str) -> bool {
+    !queue.is_empty()
+        && !queue
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace() || ch == '*' || ch == '>')
+}
+
+fn valid_client_command(line: &str, tokens: &[&str], op: &str) -> bool {
+    match op {
+        "PING" | "PONG" => tokens.len() == 1,
+        "CONNECT" => {
+            let document = line[tokens[0].len()..].trim();
+            document.starts_with('{') && document.ends_with('}')
+        }
+        "SUB" => {
+            (tokens.len() == 3 || tokens.len() == 4)
+                && valid_subscribe_pattern(tokens[1])
+                && valid_sid(tokens[tokens.len() - 1])
+                && (tokens.len() == 3 || valid_queue_name(tokens[2]))
+        }
+        "UNSUB" => {
+            (tokens.len() == 2 || tokens.len() == 3)
+                && valid_sid(tokens[1])
+                && (tokens.len() == 2 || tokens[2].parse::<u64>().is_ok())
+        }
+        _ => false,
+    }
+}
+
 fn parse_length(text: &str) -> Result<usize, Error> {
     if text.is_empty() || !text.as_bytes().iter().all(u8::is_ascii_digit) {
         return Err(Error::InvalidLength);
@@ -147,8 +202,8 @@ pub fn valid_publish_subject(subject: &str) -> bool {
                 && part != "*"
                 && part != ">"
                 && !part
-                    .bytes()
-                    .any(|b| b.is_ascii_whitespace() || b == b'*' || b == b'>')
+                    .chars()
+                    .any(|ch| ch.is_control() || ch.is_whitespace() || ch == '*' || ch == '>')
         })
 }
 
@@ -163,8 +218,8 @@ pub fn valid_subscribe_pattern(pattern: &str) -> bool {
                     true
                 } else {
                     !part
-                        .bytes()
-                        .any(|b| b.is_ascii_whitespace() || b == b'*' || b == b'>')
+                        .chars()
+                        .any(|ch| ch.is_control() || ch.is_whitespace() || ch == '*' || ch == '>')
                 })
         })
 }
@@ -406,6 +461,91 @@ mod tests {
         let mut seen = 0;
         check(&root, &mut seen);
         assert!(seen >= 7, "expected the complete actor foundation");
+    }
+
+    #[test]
+    fn rejects_unknown_and_server_only_commands() {
+        for invalid in [
+            b"BOGUS value\r\n".as_slice(),
+            b"INFO {}\r\n",
+            b"MSG foo 1 2\r\n",
+            b"+OK\r\n",
+            b"PING with_args\r\n",
+            b"SUB f\r\n",
+            b"UNSUB 0\r\n",
+            b"CONNECT {\r\n",
+            b"SUB foo workers not_a_sid\r\n",
+        ] {
+            assert_eq!(Decoder::new().push(invalid), Err(Error::InvalidCommand));
+        }
+    }
+
+    #[test]
+    fn valid_core_control_commands_pass() {
+        let mut decoder = Decoder::new();
+        let wire = b"CONNECT {\"verbose\": false}\r\nPING\r\nPONG\r\nSUB orders.* workers 12\r\nSUB > 13\r\nUNSUB 12 100\r\nUNSUB 13\r\n";
+        assert_eq!(decoder.push(wire).unwrap().len(), 7);
+    }
+
+    #[test]
+    fn poisoned_decoder_cannot_recover_after_protocol_error() {
+        let mut decoder = Decoder::new();
+        assert_eq!(decoder.push(b"PUB foo 1\r\naXX"), Err(Error::BadTerminator));
+        assert_eq!(decoder.buffered_bytes(), 0);
+        assert_eq!(decoder.push(b"PING\r\n"), Err(Error::Poisoned));
+    }
+
+    #[test]
+    fn rejects_control_bytes_in_subjects_and_queues() {
+        assert!(!valid_publish_subject("hi\\0"));
+        assert!(!valid_publish_subject("hi\\n"));
+        assert!(!valid_publish_subject("a.\\u{2003}b"));
+        assert!(!valid_subscribe_pattern("foo.\\u{2003}"));
+        assert_eq!(
+            Decoder::new().push(b"SUB foo queue* 12\r\n"),
+            Err(Error::InvalidCommand)
+        );
+        assert_eq!(
+            Decoder::new().push(b"PUB foo\\0bar 0\r\n\r\n"),
+            Err(Error::InvalidCommand)
+        );
+    }
+
+    #[test]
+    fn fragmented_headers_and_zero_length_pub_are_supported() {
+        let header = b"NATS/1.0\r\nK: v\r\n\r\n";
+        let mut wire = format!("HPUB foo {} {}\r\n", header.len(), header.len()).into_bytes();
+        wire.extend_from_slice(header);
+        wire.extend_from_slice(b"\r\nPUB foo 0\r\n\r\n");
+        for chunk_size in 1..=wire.len() {
+            let mut decoder = Decoder::new();
+            let mut frames = Vec::new();
+            for chunk in wire.chunks(chunk_size) {
+                frames.extend(decoder.push(chunk).unwrap());
+            }
+            assert_eq!(frames.len(), 2);
+            assert_eq!(decoder.buffered_bytes(), 0);
+        }
+    }
+
+    #[test]
+    fn wal_torn_tail_at_every_byte_and_full_corruption() {
+        let previous = encode_wal_record(b"first").unwrap();
+        let last = encode_wal_record(b"second").unwrap();
+        for prefix_len in 0..last.len() {
+            let mut bytes = previous.clone();
+            bytes.extend_from_slice(&last[..prefix_len]);
+            let (records, consumed) = recover_wal(&bytes).unwrap();
+            assert_eq!(records, vec![b"first".to_vec()]);
+            assert_eq!(consumed, previous.len());
+        }
+        let mut all = previous.clone();
+        all.extend_from_slice(&last);
+        let (records, end) = recover_wal(&all).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(end, all.len());
+        all[previous.len() + 8] ^= 0x80;
+        assert_eq!(recover_wal(&all), Err(Error::CorruptWal));
     }
 
     #[test]
