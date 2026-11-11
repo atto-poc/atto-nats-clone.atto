@@ -5,3 +5,10 @@ version = 3
 [[package]]
 name = "atto-nats-byte-transport"
 version = "0.1.0"
+dependencies = [
+ "atto-nats-tcp-interop",
+]
+
+[[package]]
+name = "atto-nats-tcp-interop"
+version = "0.1.0"
