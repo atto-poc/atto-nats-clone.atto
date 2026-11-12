@@ -13,7 +13,7 @@ verify() {
 }
 verify src/core/subjects.atto 538a98c2ec79a4d859cd41ac6b85fde9f62e6869
 verify tests/guest/native_subjects_guest.atto 36a1945e5d100225f36d46728157414e55eea0b3
-verify tests/compiler/AttoNatsCanonicalSubjectsParityGuestTest.java 13b46a98128362e779850787a7c23c55e3a9e844
+verify tests/compiler/AttoNatsCanonicalSubjectsParityGuestTest.java 2e252683877fa4b213aa49f4201e6eb22102cb4b
 [[ "$(head -n 1 "$root/src/core/subjects.atto")" == 'use namespace core;' ]]
 [[ "$(head -n 1 "$root/tests/guest/native_subjects_guest.atto")" == 'use namespace guest;' ]]
 grep -Fq 'ATTO_NATS_CANONICAL_SUBJECTS_LLVM_NATIVE_PASS' "$root/tests/guest/native_subjects_guest.atto"
