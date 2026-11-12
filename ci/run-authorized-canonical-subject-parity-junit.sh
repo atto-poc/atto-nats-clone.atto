@@ -32,8 +32,7 @@ sources=(src/core/subjects.atto tests/guest/native_subjects_guest.atto
          ci/check-canonical-subject-parity-blobs.sh
          ci/run-authorized-canonical-subject-parity-junit.sh)
 for path in "${sources[@]}"; do
-  [[ "$(git -C "$root" hash-object "$root/$path")" ==
-     "$(git -C "$root" rev-parse "HEAD:$path")" ]] || {
+  [[ "$(git -C "$root" hash-object "$root/$path")" == "$(git -C "$root" rev-parse "HEAD:$path")" ]] || {
     echo "NONEXACT_PARITY_SOURCE=$path" >&2; exit 2;
   }
 done
