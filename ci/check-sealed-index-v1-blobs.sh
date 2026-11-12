@@ -14,8 +14,8 @@ test "$(head -n 1 "$atto")" = 'use namespace core;'
 grep -Fq 'state {' "$atto"
 grep -Fq 'self.handle_state(critical[write]' "$atto"
 grep -Fq 'self.handle_state(critical[read]' "$atto"
-test "$(git hash-object tests/compiler/AttoNatsSealedIndexCompilerAdmissionTest.java)" = "6f4f594a26bc0bf0735230c81caa90b109030fb9"
-test "$(git rev-parse HEAD:tests/compiler/AttoNatsSealedIndexCompilerAdmissionTest.java)" = "6f4f594a26bc0bf0735230c81caa90b109030fb9"
+test "$(git hash-object tests/compiler/AttoNatsSealedIndexCompilerAdmissionTest.java)" = "6b47e8e3c4ce8741df5305e04560d6a7288862ed"
+test "$(git rev-parse HEAD:tests/compiler/AttoNatsSealedIndexCompilerAdmissionTest.java)" = "6b47e8e3c4ce8741df5305e04560d6a7288862ed"
 grep -Fq 'pub mod sealed_index_v1;' tools/reference/src/lib.rs
 test "$(grep -c '#\[test\]' "$model")" -eq 9
 # The receive handler must remain explicit user-mail deny-all, and any future
