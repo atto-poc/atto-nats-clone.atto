@@ -1,0 +1,71 @@
+use namespace net;
+
+// Strict byte-boundary helpers for AttoNATS Core wire parsing.
+// No Rust parser, JNI handler or host broker state. These helpers DO NOT
+// authenticate CONNECT, dispatch a PUB or replace actor-owned state{}.
+// Call them only on an already bounded, framed byte span; a connection's
+// incremental decoder must retain partial input between await boundaries.
+
+// The control-line contents exclude the terminating CRLF. We initially
+// admit a strict printable-ASCII subset; UTF-8/JSON admission is a separate
+// verified capability, not a reason to pass unvalidated bytes through.
+pub fnc valid_ascii_control_bytes(List<int> line): bool {
+  if line.size == 0 or line.size > 4096 then
+    return false;
+  fi
+  for (let int i = 0; i < line.size; i = i + 1) {
+    val int byte = line[i];
+    if byte < 32 or byte > 126 then
+      return false;
+    fi
+  }
+  return true;
+}
+
+// Return -1 for malformed or oversized ASCII-decimal payload sizes.
+// Guard multiplication *before* it happens, even on long leading-zero
+// strings: no signed integer overflow, sign, whitespace or exponent accepted.
+// The 4096-byte digit cap is also constrained by the control-line budget.
+pub fnc parse_bounded_payload_length(List<int> digits, int limit): int {
+  if digits.size == 0 or digits.size > 4096 or
+     limit < 0 or limit > 1048576 then
+    return -1;
+  fi
+  let int parsed = 0;
+  for (let int i = 0; i < digits.size; i = i + 1) {
+    val int byte = digits[i];
+    if byte < 48 or byte > 57 then
+      return -1;
+    fi
+    // At this point parsed*10 + digit is <= 1,048,579.
+    if parsed > 104857 then
+      return -1;
+    fi
+    parsed = parsed * 10 + (byte - 48);
+    if parsed > limit then
+      return -1;
+    fi
+  }
+  return parsed;
+}
+
+// A completed PUB body must be exactly the declared opaque payload bytes
+// followed by CRLF. Arbitrary NUL, 0xff, and embedded CRLF are data.
+pub fnc valid_binary_pub_body(List<int> frame_body, int payload_bytes): bool {
+  if payload_bytes < 0 or payload_bytes > 1048576 then
+    return false;
+  fi
+  if frame_body.size != payload_bytes + 2 then
+    return false;
+  fi
+  return frame_body[payload_bytes] == 13 and
+         frame_body[payload_bytes + 1] == 10;
+}
+
+// HPUB header_len is a subset of total_len, both bounded. The shortest
+// valid NATS header block is "NATS/1.0\r\n\r\n" (12 bytes). Callers must
+// independently validate the header bytes and their CRLF grammar.
+pub fnc valid_hpub_dimensions(int header_len, int total_len): bool {
+  return header_len >= 12 and total_len >= header_len and
+         total_len <= 1048576;
+}
