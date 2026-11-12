@@ -34,8 +34,7 @@ fn ref_publish_shape(declared: i64, received: i64, handle: i64) -> bool {
 }
 
 fn source() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../src/core/typed_ingress_v1.atto");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/core/typed_ingress_v1.atto");
     std::fs::read_to_string(path).expect("canonical Atto typed ingress source")
 }
 
@@ -99,7 +98,10 @@ fn independent_reference_rejects_all_stale_identity_mutations() {
     };
     assert!(ref_match(live, live));
     for forged in [
-        Identity { session: 43, ..live },
+        Identity {
+            session: 43,
+            ..live
+        },
         Identity {
             incarnation: 6,
             ..live
@@ -120,7 +122,10 @@ fn independent_reference_rejects_all_stale_identity_mutations() {
             ..live
         },
     ] {
-        assert!(!ref_match(forged, live), "accepted stale/invalid {forged:?}");
+        assert!(
+            !ref_match(forged, live),
+            "accepted stale/invalid {forged:?}"
+        );
     }
     for malformed_live in [
         Identity { session: 0, ..live },
@@ -171,8 +176,7 @@ fn negative_mutation_missing_policy_or_length_guard_is_detectable() {
     };
     assert!(broken_match_that_ignores_revision(stale, live));
     assert!(!ref_publish_shape(4, 3, 1));
-    let broken_publish_ignoring_received_length = |declared: i64| {
-        (0..=1_048_576).contains(&declared)
-    };
+    let broken_publish_ignoring_received_length =
+        |declared: i64| (0..=1_048_576).contains(&declared);
     assert!(broken_publish_ignoring_received_length(4));
 }
