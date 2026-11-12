@@ -32,6 +32,8 @@ jobs:
         run: bash ci/check-control-admission-blobs.sh
       - name: Verify source-only native Atto ephemeral CONNECT credential admission pins
         run: bash ci/check-ephemeral-connect-auth-blobs.sh
+      - name: Assert sealed Atto index source shape and independent model pins
+        run: bash ci/check-sealed-index-v1-blobs.sh
       - name: Validate authorized compiler gate without accessing compiler source
         run: |
           bash -n ci/run-local-native-nio-junit.sh

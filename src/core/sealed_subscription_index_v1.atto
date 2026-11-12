@@ -1,0 +1,180 @@
+use namespace core;
+
+// Initial native Atto sealed subscription index, SMALL FIXED CAPACITY (two).
+// The index's only mutable storage is in actor state{}. No host Java/Rust
+// registry, user-owned mutable map, or unbounded allocation is allowed here.
+// The receive mailbox is intentionally DENY-ALL until the runtime mints an
+// opaque, generation-fenced authenticated dispatch capability. A caller's
+// (session_id, generation) integers are NOT authority by themselves.
+//
+// Not production: this is source contract and internal index operations;
+// compiler-checked critical[read/write] must first use physical authenticated
+// ActorStateRwLoans admission (Java #2332), and must be exercised as a guest.
+// Never expose these internal methods as user mailbox operations.
+define actor SealedSubscriptionIndexV1 as
+  state {
+    slot_1_session: int = 0;
+    slot_1_connection_generation: int = 0;
+    slot_1_sid: String = "";
+    slot_1_filter: String = "";
+    slot_2_session: int = 0;
+    slot_2_connection_generation: int = 0;
+    slot_2_sid: String = "";
+    slot_2_filter: String = "";
+    count: int = 0;
+    generation: int = 1;
+    sealed: bool = false;
+  }
+
+  // Only trusted actor runtime dispatch may call this method after
+  // checking a NON-FORGEABLE account/session policy capability. The
+  // integer parameters themselves cannot grant access.
+  critical insert_checked(
+      int session_id, int connection_generation, String sid,
+      String filter, int expected_router_generation
+  ): bool {
+    if session_id <= 0 || connection_generation <= 0 ||
+       sid == "" || sid.size > 64 || filter.size > 1024 ||
+       !valid_subscribe_pattern(filter) then
+      return false;
+    fi
+    let bool added = false;
+    self.handle_state(critical[write] |s| -> {
+      if !s.sealed && s.generation == expected_router_generation &&
+         s.count < 2 then
+        // SIDs are unique within a physical connection incarnation.
+        let bool duplicate_1 = s.slot_1_session == session_id &&
+                               s.slot_1_connection_generation == connection_generation &&
+                               s.slot_1_sid == sid;
+        let bool duplicate_2 = s.slot_2_session == session_id &&
+                               s.slot_2_connection_generation == connection_generation &&
+                               s.slot_2_sid == sid;
+        if !duplicate_1 && !duplicate_2 then
+          if s.slot_1_session == 0 then
+            s.slot_1_session = session_id;
+            s.slot_1_connection_generation = connection_generation;
+            s.slot_1_sid = sid;
+            s.slot_1_filter = filter;
+            s.count = s.count + 1;
+            added = true;
+          elif s.slot_2_session == 0 then
+            s.slot_2_session = session_id;
+            s.slot_2_connection_generation = connection_generation;
+            s.slot_2_sid = sid;
+            s.slot_2_filter = filter;
+            s.count = s.count + 1;
+            added = true;
+          fi
+        fi
+      fi
+    });
+    return added;
+  }
+
+  // Exact session ID + connection generation + subscription SID removal.
+  // A stale disconnect cannot erase a replacement connection's slot.
+  critical remove_checked(
+      int session_id, int connection_generation, String sid,
+      int expected_router_generation
+  ): bool {
+    let bool removed = false;
+    if session_id <= 0 || connection_generation <= 0 || sid == "" then
+      return false;
+    fi
+    self.handle_state(critical[write] |s| -> {
+      if !s.sealed && s.generation == expected_router_generation then
+        if s.slot_1_session == session_id &&
+           s.slot_1_connection_generation == connection_generation &&
+           s.slot_1_sid == sid then
+          s.slot_1_session = 0;
+          s.slot_1_connection_generation = 0;
+          s.slot_1_sid = "";
+          s.slot_1_filter = "";
+          s.count = s.count - 1;
+          removed = true;
+        elif s.slot_2_session == session_id &&
+             s.slot_2_connection_generation == connection_generation &&
+             s.slot_2_sid == sid then
+          s.slot_2_session = 0;
+          s.slot_2_connection_generation = 0;
+          s.slot_2_sid = "";
+          s.slot_2_filter = "";
+          s.count = s.count - 1;
+          removed = true;
+        fi
+      fi
+    });
+    return removed;
+  }
+
+  // Idempotent bounded disconnect sweep. Never removes another generation.
+  critical remove_session_checked(
+      int session_id, int connection_generation,
+      int expected_router_generation
+  ): int {
+    let int removed = 0;
+    if session_id <= 0 || connection_generation <= 0 then return 0; fi
+    self.handle_state(critical[write] |s| -> {
+      if !s.sealed && s.generation == expected_router_generation then
+        if s.slot_1_session == session_id &&
+           s.slot_1_connection_generation == connection_generation then
+          s.slot_1_session = 0;
+          s.slot_1_connection_generation = 0;
+          s.slot_1_sid = "";
+          s.slot_1_filter = "";
+          removed = removed + 1;
+        fi
+        if s.slot_2_session == session_id &&
+           s.slot_2_connection_generation == connection_generation then
+          s.slot_2_session = 0;
+          s.slot_2_connection_generation = 0;
+          s.slot_2_sid = "";
+          s.slot_2_filter = "";
+          removed = removed + 1;
+        fi
+        s.count = s.count - removed;
+      fi
+    });
+    return removed;
+  }
+
+  // A read-only count is NOT a deliverable authorization decision.
+  critical observed_count(int expected_router_generation): int {
+    let int observed = -1;
+    self.handle_state(critical[read] |s| -> {
+      if !s.sealed && s.generation == expected_router_generation then
+        observed = s.count;
+      fi
+    });
+    return observed;
+  }
+
+  // Trusted supervisor retirement ONLY; no user mailbox mapping.
+  critical retire_checked(int expected_router_generation): bool {
+    let bool retired = false;
+    self.handle_state(critical[write] |s| -> {
+      if !s.sealed && s.generation == expected_router_generation &&
+         s.generation < 2147483647 then
+        s.sealed = true;
+        s.generation = s.generation + 1;
+        s.slot_1_session = 0;
+        s.slot_1_connection_generation = 0;
+        s.slot_1_sid = "";
+        s.slot_1_filter = "";
+        s.slot_2_session = 0;
+        s.slot_2_connection_generation = 0;
+        s.slot_2_sid = "";
+        s.slot_2_filter = "";
+        s.count = 0;
+        retired = true;
+      fi
+    });
+    return retired;
+  }
+
+  receive(ActorMail<int> mail): void {
+    // Deliberate default DENY: no integer user mail is a session capability.
+    // New typed, runtime-authenticated CONTROL path is still a prerequisite.
+    return;
+  }
+end

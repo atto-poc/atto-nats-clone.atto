@@ -4,6 +4,7 @@
 
 pub mod authz;
 pub mod broker_model;
+pub mod sealed_index_v1;
 
 const MAX_CONTROL_LINE: usize = 4096;
 const MAX_PAYLOAD: usize = 1_048_576;
