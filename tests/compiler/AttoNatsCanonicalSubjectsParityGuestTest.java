@@ -44,10 +44,10 @@ final class AttoNatsCanonicalSubjectsParityGuestTest {
         String canonical = checkedBody("subjects.atto", "core", CANONICAL_SUBJECTS_BLOB);
         String guest = checkedBody("native_subjects_guest.atto", "guest",
                 NATIVE_AND_JAVA_GUEST_BLOB);
-        // Java requires one source namespace root. LLVM's current gate
+        // The current Java frontend uses 'namespace core;' at source root.\n        // The legacy input headers remain byte-exact in their original files.\n        // LLVM's current gate
         // removes only the two already-verified namespace headers, so the
         // body of every function and the bounded guest is identical.
-        String joined = "use namespace core;\n" + canonical + "\n" + guest;
+        String joined = "namespace core;\n" + canonical + "\n" + guest;
         assertDoesNotThrow(() -> OresCompiler.parseAndTypeCheck(joined));
         ByteArrayOutputStream stdout = new ByteArrayOutputStream();
         ByteArrayOutputStream stderr = new ByteArrayOutputStream();
