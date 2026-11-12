@@ -5,6 +5,9 @@ import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.ExecutorService;
@@ -18,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Real Atto NIO2 INFO/PING/PONG fragmented/pipelined guest; not a broker. */
 final class AttoNatsNativeNioPrefaceGuestTest {
+    private static final String EXPECTED_GUEST_BLOB = "a90be21ff21bc9944d90129dd119c072ee05c0f9";
+
     static String line(InputStream stream) throws Exception {
         byte[] data = new byte[4096];
         int len = 0;
@@ -40,8 +45,15 @@ final class AttoNatsNativeNioPrefaceGuestTest {
                 InetAddress.getByAddress(new byte[] {127, 0, 0, 1}))) {
             port = portProbe.getLocalPort();
         }
-        String source = Files.readString(Path.of(
-                "guest/atto-nats/native_nio_nats_preface.atto"))
+        byte[] originalGuest = Files.readAllBytes(Path.of(
+                "guest/atto-nats/native_nio_nats_preface.atto"));
+        MessageDigest sha = MessageDigest.getInstance("SHA-1");
+        sha.update(("blob " + originalGuest.length + "\0").getBytes(
+                StandardCharsets.US_ASCII));
+        sha.update(originalGuest);
+        assertEquals(EXPECTED_GUEST_BLOB, HexFormat.of().formatHex(sha.digest()),
+                "carrier must execute the exact canonical AttoNATS guest blob");
+        String source = new String(originalGuest, StandardCharsets.UTF_8)
                 .replace("__PORT__", Integer.toString(port));
         assertDoesNotThrow(() -> OresCompiler.parseAndTypeCheck(source));
         try (ExecutorService executor = Executors.newSingleThreadExecutor()) {

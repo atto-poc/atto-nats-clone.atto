@@ -36,3 +36,11 @@ The Rust `--preface` probe now checks three PONGs, and its Rust-only fixture
 is deliberately labeled **not** an Atto execution. Only a pinned actual Atto
 compiler and matching guest/test blobs on an authorized runner can certify the
 NIO2 guest; the draft PR stays open if that execution is unavailable.
+
+### Canonical guest identity
+
+Source Git blob (unchanged by `__PORT__` substitution): `a90be21ff21bc9944d90129dd119c072ee05c0f9`.
+The Java test recomputes the original Git blob digest **before** substituting
+the ephemeral port; `ci/check-native-guest-blob.sh` checks that the exact
+same expected blob is pinned in the canonical Java test on every PR run.
+These SHA consistency checks are source-only, **not** compiler execution.

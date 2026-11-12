@@ -24,6 +24,8 @@ jobs:
           echo "EXACT_HEAD_TREE=$(git rev-parse HEAD^{tree})"
       - name: Verify Atto namespace directives
         run: bash ci/check-atto-namespaces.sh
+      - name: Verify canonical native NIO guest blob pin
+        run: bash ci/check-native-guest-blob.sh
       - uses: dtolnay/rust-toolchain@stable
       - name: Cargo formatting (Rust-only tools)
         run: |
