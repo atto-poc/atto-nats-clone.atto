@@ -36,6 +36,8 @@ jobs:
         run: bash ci/check-sealed-index-v1-blobs.sh
       - name: Validate pinned native Atto subject match contract (source only)
         run: bash ci/check-subject-match-contract.sh
+      - name: Validate portable pretokenized Atto matching source (source only)
+        run: bash ci/check-pretokenized-match-blobs.sh
       - name: Validate authorized compiler gate without accessing compiler source
         run: |
           bash -n ci/run-local-native-nio-junit.sh
