@@ -77,7 +77,7 @@ pub async routine main(): void {
         fi
       elif state == 12 then
         if b == 32 then
-          if subject_bytes == 0 or segment_bytes == 0 then
+          if subject_bytes == 0 || segment_bytes == 0 then
             invalid = true;
           else
             state = 13;
@@ -89,7 +89,7 @@ pub async routine main(): void {
             subject_bytes = subject_bytes + 1;
             segment_bytes = 0;
           fi
-        elif b >= 33 and b <= 126 and b != 42 and b != 62 then
+        elif b >= 33 && b <= 126 && b != 42 && b != 62 then
           subject_bytes = subject_bytes + 1;
           segment_bytes = segment_bytes + 1;
         else
@@ -97,7 +97,7 @@ pub async routine main(): void {
         fi
         if subject_bytes > 1024 then invalid = true; fi
       elif state == 13 then
-        if b >= 48 and b <= 57 then
+        if b >= 48 && b <= 57 then
           payload_length = b - 48;
           digits = 1;
           leading_zero = b == 48;
@@ -106,8 +106,8 @@ pub async routine main(): void {
           invalid = true;
         fi
       elif state == 14 then
-        if b >= 48 and b <= 57 then
-          if leading_zero or digits >= 7 then
+        if b >= 48 && b <= 57 then
+          if leading_zero || digits >= 7 then
             invalid = true;
           else
             payload_length = payload_length * 10 + b - 48;

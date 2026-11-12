@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Real single-client Atto NIO2 binary PUB framing, NOT NATS routing. */
 final class AttoNatsNativeNioPubFramingGuestTest {
     private static final String EXPECTED_GUEST_BLOB =
-            "92df44bfa3524997f3aface0c982b73bb3b83a6d";
+            "5f7a2d5af3aa09bd6b1c9f44be92bda8d7b5c682";
     private static final String GUEST_PATH =
             "guest/atto-nats/native_nio_nats_pub_framing.atto";
 
