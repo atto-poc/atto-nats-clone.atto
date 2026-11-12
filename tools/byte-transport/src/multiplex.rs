@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const MAX_FRAME_BYTES: usize = 65536;
 const INGRESS_QUEUE: usize = 256;
@@ -124,6 +124,9 @@ pub fn write_frame<W: Write>(output: &mut W, frame: &Frame) -> io::Result<()> {
 struct Session {
     outbound: SyncSender<Vec<u8>>,
     socket: TcpStream,
+    // An EOF half-close may still be followed by replies. Give the guest a
+    // bounded window to retire the session, then reclaim it unconditionally.
+    eof_deadline: Option<Instant>,
 }
 type Sessions = Arc<Mutex<BTreeMap<u64, Session>>>;
 
@@ -143,6 +146,63 @@ fn remove_session(sessions: &Sessions, id: u64) -> io::Result<()> {
         let _ = item.socket.shutdown(Shutdown::Read);
         // Dropping the queue sender lets the writer finish buffered frames
         // before it closes the socket output half.
+    }
+    Ok(())
+}
+
+fn mark_end_input(sessions: &Sessions, id: u64, timeout: Duration) -> io::Result<()> {
+    if let Some(item) = sessions
+        .lock()
+        .map_err(|_| invalid("session index poisoned"))?
+        .get_mut(&id)
+    {
+        item.eof_deadline = Some(Instant::now() + timeout);
+    }
+    // Guest CLOSE may already have retired the session. IDs are never reused.
+    Ok(())
+}
+
+/// Expiration is driven by the existing accept loop, not an unbounded reaper
+/// thread per connection. The guest must receive CLOSE after forced retirement
+/// or the whole bridge stops: otherwise its subscriptions could survive.
+fn reap_half_closed_sessions(
+    sessions: &Sessions,
+    guest_input: &SyncSender<Frame>,
+    fatal_ingress: &Arc<AtomicBool>,
+) -> io::Result<()> {
+    let now = Instant::now();
+    let expired: Vec<u64> = sessions
+        .lock()
+        .map_err(|_| invalid("session index poisoned"))?
+        .iter()
+        .filter_map(|(&id, item)| {
+            item.eof_deadline
+                .filter(|deadline| *deadline <= now)
+                .map(|_| id)
+        })
+        .collect();
+
+    for id in expired {
+        // Guest CLOSE can race with this scan; never emit CLOSE twice and
+        // never target an unrelated session (monotone, non-reused IDs).
+        let retired = sessions
+            .lock()
+            .map_err(|_| invalid("session index poisoned"))?
+            .remove(&id);
+        if let Some(item) = retired {
+            let _ = item.socket.shutdown(Shutdown::Both);
+            drop(item);
+            if guest_input
+                .try_send(Frame::control(FrameKind::Close, id))
+                .is_err()
+            {
+                fatal_ingress.store(true, Ordering::Release);
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "lost mandatory CLOSE after half-closed session deadline",
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -215,6 +275,7 @@ fn start_socket_workers(
             Session {
                 outbound: tx,
                 socket,
+                eof_deadline: None,
             },
         );
 
@@ -257,6 +318,7 @@ fn start_socket_workers(
                     if guest_input
                         .try_send(Frame::control(FrameKind::EndInput, id))
                         .is_err()
+                        || mark_end_input(&sessions, id, timeout).is_err()
                     {
                         fatal_ingress.store(true, Ordering::Release);
                         let _ = remove_session(&sessions, id);
@@ -348,6 +410,9 @@ pub fn serve_multiplex(listener: TcpListener, cfg: Config) -> io::Result<()> {
                 io::ErrorKind::BrokenPipe,
                 "lost mandatory guest session close/end-input event",
             ));
+        }
+        if let Err(error) = reap_half_closed_sessions(&sessions, &in_tx, &fatal_ingress) {
+            break Err(error);
         }
         match done_rx.try_recv() {
             Ok(Ok(())) => {
@@ -476,6 +541,7 @@ mod tests {
             Session {
                 outbound: queue_tx,
                 socket: server_socket,
+                eof_deadline: None,
             },
         );
         let (guest_tx, _guest_rx) = mpsc::sync_channel(1);
@@ -488,6 +554,79 @@ mod tests {
         let _ = guest_output_loop(&mut Cursor::new(guest_output), &sessions, &guest_tx, &fatal);
         assert!(fatal.load(Ordering::Acquire));
         assert_eq!(session_count(&sessions).unwrap(), 0);
+    }
+
+    #[test]
+    fn half_closed_client_is_reaped_after_bounded_reply_grace() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (socket, _) = listener.accept().unwrap();
+        let sessions: Sessions = Arc::new(Mutex::new(BTreeMap::new()));
+        let fatal = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::sync_channel(8);
+        start_socket_workers(
+            socket,
+            123,
+            Duration::from_millis(30),
+            &sessions,
+            &tx,
+            &fatal,
+        )
+        .unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(1)).unwrap().kind,
+            FrameKind::Open
+        );
+        client.shutdown(Shutdown::Write).unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(1)).unwrap().kind,
+            FrameKind::EndInput
+        );
+        for _ in 0..100 {
+            if sessions
+                .lock()
+                .unwrap()
+                .get(&123)
+                .and_then(|session| session.eof_deadline)
+                .is_some()
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(sessions.lock().unwrap().get(&123).unwrap().eof_deadline.is_some());
+        // Guest withholds CLOSE. No frame should be emitted before expiry.
+        reap_half_closed_sessions(&sessions, &tx, &fatal).unwrap();
+        assert_eq!(session_count(&sessions).unwrap(), 1);
+        thread::sleep(Duration::from_millis(40));
+        reap_half_closed_sessions(&sessions, &tx, &fatal).unwrap();
+        assert_eq!(session_count(&sessions).unwrap(), 0);
+        let close = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(close, Frame::control(FrameKind::Close, 123));
+        assert!(!fatal.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn undeliverable_expiry_close_fails_entire_bridge() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (socket, _) = listener.accept().unwrap();
+        let sessions: Sessions = Arc::new(Mutex::new(BTreeMap::new()));
+        let (outbound, _rx) = mpsc::sync_channel(1);
+        sessions.lock().unwrap().insert(
+            999,
+            Session {
+                outbound,
+                socket,
+                eof_deadline: Some(Instant::now() - Duration::from_millis(1)),
+            },
+        );
+        let (guest_tx, _guest_rx) = mpsc::sync_channel(0);
+        let fatal = Arc::new(AtomicBool::new(false));
+        let err = reap_half_closed_sessions(&sessions, &guest_tx, &fatal).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(session_count(&sessions).unwrap(), 0);
+        assert!(fatal.load(Ordering::Acquire));
     }
 
     #[test]
