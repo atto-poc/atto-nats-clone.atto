@@ -14,6 +14,8 @@ test "$(head -n 1 "$atto")" = 'use namespace core;'
 grep -Fq 'state {' "$atto"
 grep -Fq 'self.handle_state(critical[write]' "$atto"
 grep -Fq 'self.handle_state(critical[read]' "$atto"
+test "$(git hash-object tests/compiler/AttoNatsSealedIndexCompilerAdmissionTest.java)" = "33de5b4b576dc3680cf805ebf42d1eca2f5b9137"
+test "$(git rev-parse HEAD:tests/compiler/AttoNatsSealedIndexCompilerAdmissionTest.java)" = "33de5b4b576dc3680cf805ebf42d1eca2f5b9137"
 grep -Fq 'pub mod sealed_index_v1;' tools/reference/src/lib.rs
 test "$(grep -c '#\[test\]' "$model")" -eq 9
 # The receive handler must remain explicit user-mail deny-all, and any future
@@ -23,6 +25,7 @@ grep -Fq 'Deliberate default DENY' "$atto"
 echo "SEALED_INDEX_SOURCE_ATTO_GIT_BLOB=$expected_atto"
 echo "SEALED_INDEX_REFERENCE_MODEL_GIT_BLOB=$expected_model"
 echo "SEALED_INDEX_REFERENCE_TEST_COUNT=9"
+echo "SEALED_INDEX_POSITIVE_COMPILER_TEST_SOURCE_PINNED=true"
 echo "SEALED_INDEX_ACTUAL_ATTO_GUEST_EXECUTED=false"
 echo "SEALED_INDEX_AUTHENTICATED_RUNTIME_RW_LOANS=false"
 echo "SEALED_INDEX_MULTICLIENT_MSG_DELIVERED=false"
