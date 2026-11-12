@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * can be silently replaced: the Git blob digest must equal this pin.
  */
 final class AttoNatsWireBoundsGuestTest {
-    private static final String EXPECTED_SOURCE_BLOB = "f2c53b273b83307d545a9c0756c1c1d49ad155ff";
+    private static final String EXPECTED_SOURCE_BLOB = "434151db8e2adfd36c023088e149ec129a6202c5";
 
     @Test void actualAttoGuestVerifiesBinaryBoundsAndNegativeCases() throws Exception {
         Path originalPath = Path.of("guest/atto-nats/wire_bounds.atto");
@@ -85,6 +85,16 @@ final class AttoNatsWireBoundsGuestTest {
                      valid_ascii_control_bytes([80,10,71]) or
                      valid_ascii_control_bytes([80,255,71]) then
                     stdio.println("BAD:control"); return;
+                  fi
+                  if bounded_control_line_end([80,73,78,71,13,10,0,255]) != 4 then
+                    stdio.println("BAD:pipelined-bytes"); return;
+                  fi
+                  if bounded_control_line_end([80,73,78,71,13]) != -1 then
+                    stdio.println("BAD:fragmented-cr"); return;
+                  fi
+                  if bounded_control_line_end([80,10,71]) != -2 or
+                     bounded_control_line_end([80,13,88]) != -2 then
+                    stdio.println("BAD:bad-terminator"); return;
                   fi
                   stdio.println("ATTO_GUEST_EXECUTED:core-wire-bounds");
                   return;
