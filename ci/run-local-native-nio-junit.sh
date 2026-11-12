@@ -47,6 +47,16 @@ test "$(git -C "$nats" hash-object "$guest")" = "$expected"
 test "$(head -n 1 "$nats/$guest")" = 'use namespace guest;'
 guest_blob="$(git -C "$nats" hash-object "$guest")"
 test_blob="$(git -C "$nats" hash-object "$junit")"
+# HEAD/tree alone do not prove that the working files being executed are
+# committed there. Prevent tampering or accidental uncommitted test changes.
+for tracked in "$guest" "$junit" ci/run-local-native-nio-junit.sh; do
+  disk_blob="$(git -C "$nats" hash-object "$tracked")"
+  committed_blob="$(git -C "$nats" rev-parse "HEAD:$tracked")"
+  if [[ "$disk_blob" != "$committed_blob" ]]; then
+    echo "UNCOMMITTED_EXACT_TEST_INPUT=$tracked" >&2
+    exit 2
+  fi
+done
 command -v java >/dev/null
 command -v mvn >/dev/null
 version="$(java -version 2>&1)"
