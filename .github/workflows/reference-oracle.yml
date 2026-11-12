@@ -26,6 +26,14 @@ jobs:
         run: bash ci/check-atto-namespaces.sh
       - name: Verify canonical native NIO guest blob pin
         run: bash ci/check-native-guest-blob.sh
+      - name: Validate authorized compiler gate without accessing compiler source
+        run: |
+          bash -n ci/run-local-native-nio-junit.sh
+          if env ATTO_AUTHORIZED_LOCAL_COMPILER_EXECUTION=false bash ci/run-local-native-nio-junit.sh > /dev/null 2>&1; then
+            echo "UNAUTHORIZED_COMPILER_GATE_ADMITTED" >&2
+            exit 1
+          fi
+          echo "LOCAL_COMPILER_EXECUTION_NOT_AUTHORIZED=EXPECTED_REJECTION"
       - uses: dtolnay/rust-toolchain@stable
       - name: Cargo formatting (Rust-only tools)
         run: |

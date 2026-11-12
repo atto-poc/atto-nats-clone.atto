@@ -44,3 +44,40 @@ The Java test recomputes the original Git blob digest **before** substituting
 the ephemeral port; `ci/check-native-guest-blob.sh` checks that the exact
 same expected blob is pinned in the canonical Java test on every PR run.
 These SHA consistency checks are source-only, **not** compiler execution.
+
+## Exact native NIO compiler/guest admission (local authorized checkout)
+
+`ci/run-local-native-nio-junit.sh` provides an **opt-in**, fail-closed
+GraalVM JDK 25 test that compiles and executes the actual canonical Atto
+NIO2 guest in the candidate Java compiler. It is **not** called by
+GitHub Actions: the app workflow verifies only its shell syntax and that
+an unauthorized invocation rejects before touching private compiler code.
+
+The operator must already have an authorized **local** `oreslang-source.java`
+checkout containing the NIO2 implementation (currently draft Java #2894,
+not Java main), with exact Git SHA and tree authenticated. Run on the same
+trusted machine that owns both checkouts, with no cross-organization
+GitHub checkout/token, private-source export, ad-hoc carrier, or upload.
+Before invoking:
+
+```sh
+export ATTO_AUTHORIZED_LOCAL_COMPILER_EXECUTION=true
+export ATTO_COMPILER_CHECKOUT=/absolute/authorized/oreslang-source.java
+export ATTO_COMPILER_SHA=<current-40-hex-compiler-head>
+export ATTO_COMPILER_TREE=<current-40-hex-compiler-tree>
+export ATTO_NATS_SOURCE_SHA="$(git rev-parse HEAD)"
+export ATTO_NATS_TREE="$(git rev-parse HEAD^{tree})"
+bash ci/run-local-native-nio-junit.sh
+```
+
+The script checks Git SHA and tree identity on **both** repositories,
+enforces `use namespace guest;` on line one, compares the original
+canonical .atto Git blob with the JUnit hardcoded pin, checks Java 25 /
+GraalVM, creates a temporary **same-machine** compiler worktree,
+copies only the two authorized AttoNATS-owned test files into it,
+runs the exact Java JUnit test with Maven, and requires a nonempty
+Surefire XML with ≥1 executed test and zero skips/failures/errors.
+The temporary worktree is removed on exit. A source-only CI pass is
+**never** converted into a Java compiler execution receipt.
+The script does not mint permissions to mirror private Java source:
+source CI exposure issue #962 and runner issue #963 remain separate blockers.

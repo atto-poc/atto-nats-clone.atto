@@ -37,3 +37,11 @@ Require exact source head/tree, original Atto/JUnit blob hashes, nonzero
 test steps, parsed JUnit counts, exact socket bytes and guest completion.
 Never use cross-organization checkout tokens or assume the test carrier's
 commit SHA equals the application repository's commit SHA.
+
+### Automated local exact-head entry point
+
+On a separately authorized local JDK25/GraalVM machine, execute
+`bash ci/run-local-native-nio-junit.sh` with the exact source/tree pins
+and opt-in environment listed in `docs/native-nio-preface.md`.
+This does **not** authorize any private compiler-source transfer or attest
+that application GitHub Actions ran a Java compiler.
