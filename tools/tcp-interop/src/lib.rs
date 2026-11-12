@@ -5,7 +5,7 @@
 
 use std::io::{BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_CONTROL_LINE: usize = 4096;
 const MAX_PAYLOAD_BYTES: usize = 1_048_576;
@@ -196,7 +196,74 @@ pub fn probe_two_clients(address: SocketAddr) -> ProbeResult<()> {
     send(&mut subscriber, b"PING\r\n")?;
     // An unwanted MSG must not be silently skipped to find the PONG.
     expect_pong(&mut inbound)?;
+    // A broken router could enqueue the MSG only *after* this PONG.
+    // Observe a bounded quiet interval, allowing legitimate INFO updates.
+    expect_quiet_after_unsubscribe(&mut inbound, Duration::from_millis(250))?;
     Ok(())
+}
+
+// Bounded negative-delivery gate after UNSUB has been acknowledged by the
+// subscriber PONG and the publisher has acknowledged its second PUB. An
+// immediate PONG alone is insufficient: a buggy router might enqueue MSG
+// slightly later, after the test has already declared success.
+//
+// This is a 250ms *observation window*, not a proof against arbitrarily late
+// delivery. Allow valid asynchronous NATS INFO updates, but fail closed on
+// any MSG, junk, truncated INFO, unsolicited PONG or disconnected peer.
+fn expect_quiet_after_unsubscribe(
+    reader: &mut BufReader<TcpStream>,
+    quiet_window: Duration,
+) -> ProbeResult<()> {
+    let deadline = Instant::now() + quiet_window;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() && reader.buffer().is_empty() {
+            reader
+                .get_ref()
+                .set_read_timeout(Some(TIMEOUT))
+                .map_err(|error| error.to_string())?;
+            return Ok(());
+        }
+        // A buffered partial INFO must be consumed/rejected even if the
+        // deadline elapsed between reads.
+        let wait = if remaining.is_zero() {
+            Duration::from_millis(1)
+        } else {
+            remaining
+        };
+        reader
+            .get_ref()
+            .set_read_timeout(Some(wait))
+            .map_err(|error| error.to_string())?;
+        let mut first = [0_u8; 1];
+        match reader.read(&mut first) {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock
+                    || error.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                reader
+                    .get_ref()
+                    .set_read_timeout(Some(TIMEOUT))
+                    .map_err(|error| error.to_string())?;
+                return Ok(());
+            }
+            Err(error) => return Err(format!("subscriber read error after UNSUB: {error}")),
+            Ok(0) => return Err("subscriber closed during unsubscribe observation".into()),
+            Ok(_) if first[0] != b'I' => {
+                return Err(format!(
+                    "unexpected server data after UNSUB: initial byte 0x{:02x}",
+                    first[0]
+                ));
+            }
+            Ok(_) => {
+                // NATS may issue asynchronous INFO updates. Do not mistake
+                // those for a late publication, but validate their shape.
+                let suffix = read_crlf_line(reader)
+                    .map_err(|error| format!("partial or malformed INFO after UNSUB: {error}"))?;
+                validate_info(&format!("I{suffix}"))?;
+            }
+        }
+    }
 }
 
 /// NATS INFO and split PING/PONG preface probe only, not broker interop.
@@ -246,6 +313,63 @@ mod tests {
         assert!(expected_message(&mut wrong_sid, "subject", 2, b"x").is_err());
         let mut bad_ending = Cursor::new(b"MSG subject 2 1\r\nxXX");
         assert!(expected_message(&mut bad_ending, "subject", 2, b"x").is_err());
+    }
+
+    #[test]
+    fn post_unsub_window_catches_delayed_msg_after_valid_pong() {
+        // Rust fixture tests only the TCP probe's rejection semantics.
+        // It does NOT execute or simulate a real Atto broker.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.write_all(b"PONG\r\n").unwrap();
+            thread::sleep(Duration::from_millis(20));
+            socket.write_all(b"MSG foo 42 1\r\nx\r\n").unwrap();
+        });
+        let socket = TcpStream::connect(address).unwrap();
+        socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+        let mut inbound = BufReader::new(socket);
+        expect_pong(&mut inbound).unwrap();
+        assert!(
+            expect_quiet_after_unsubscribe(&mut inbound, Duration::from_millis(120)).is_err()
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn post_unsub_window_accepts_valid_info_and_live_quiet_peer() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.write_all(b"PONG\r\nINFO {}\r\n").unwrap();
+            thread::sleep(Duration::from_millis(130));
+        });
+        let socket = TcpStream::connect(address).unwrap();
+        socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+        let mut inbound = BufReader::new(socket);
+        expect_pong(&mut inbound).unwrap();
+        expect_quiet_after_unsubscribe(&mut inbound, Duration::from_millis(50)).unwrap();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn post_unsub_window_rejects_peer_eof() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.write_all(b"PONG\r\n").unwrap();
+        });
+        let socket = TcpStream::connect(address).unwrap();
+        socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+        let mut inbound = BufReader::new(socket);
+        expect_pong(&mut inbound).unwrap();
+        assert!(
+            expect_quiet_after_unsubscribe(&mut inbound, Duration::from_millis(120)).is_err()
+        );
+        server.join().unwrap();
     }
 
     #[test]
