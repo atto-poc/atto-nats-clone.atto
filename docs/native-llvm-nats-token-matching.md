@@ -88,5 +88,26 @@ source anywhere.
 4. Only then compare native AttoNATS against upstream nats-server with
    authenticated production-meaningful flows. No numerical speedup is asserted.
 
-**Status:** canonical source/positive tests authored; backend compiler and AOT
-runs are separate evidence and must be recorded only if executed.
+## Executed receipts — 2026-11-12
+
+- **PASS** [AttoNATS source CI #43239010592](https://github.com/atto-poc/atto-nats-clone.atto/actions/runs/43239010592)
+  at exact app source head `36aea5983ebd86a0f6d86870e9eff771467e1242`.
+  This is source blob verification, Rust/reference tests, formatting and
+  strict Clippy; the workflow explicitly does not run AttoNATS native LLVM.
+- **PASS** [real Java/GraalVM compiler and Atto class guest #43239287468](https://github.com/voxletra/voxletra-e2e/actions/runs/43239287468)
+  on carrier commit `7ef29fa4624a76d6066d3959999f37fd14deef06`.
+  Canonical core/guest/JUnit Git blobs match exactly. The private compiler
+  `src/main`, parser and POM blobs were independently verified unchanged,
+  GraalVM CE 25.3.4.1 artifact SHA256 checked, and real
+  `AttoNatsPretokenizedMatchGuestTest` JUnit executed with 1 test and
+  zero failures/errors/skips; the guest printed
+  `ATTO_NATS_TOKEN_MATCH_PASS`.
+- **NOT EXECUTED: LLVM O0/O2 native compiler/AOT gate.** The backend-owned
+  corresponding runner is staged in [LLVM PR #1709](https://github.com/ores-truffle-oreslang/oreslang-source.llvm/pull/1709).
+  Source-org LLVM Actions remain pre-run/zero-step; the compiler has not yet
+  emitted and executed native O0/O2 code for these exact AttoNATS bodies.
+  No private compiler export was attempted.
+
+**Status:** Java/GraalVM correctness PASS for the prevalidated token
+comparison; LLVM native AOT PENDING actual runner; full broker, actor-state
+and any network performance improvement NOT VERIFIED.
