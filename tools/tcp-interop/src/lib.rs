@@ -331,9 +331,7 @@ mod tests {
         socket.set_read_timeout(Some(TIMEOUT)).unwrap();
         let mut inbound = BufReader::new(socket);
         expect_pong(&mut inbound).unwrap();
-        assert!(
-            expect_quiet_after_unsubscribe(&mut inbound, Duration::from_millis(120)).is_err()
-        );
+        assert!(expect_quiet_after_unsubscribe(&mut inbound, Duration::from_millis(120)).is_err());
         server.join().unwrap();
     }
 
@@ -366,9 +364,7 @@ mod tests {
         socket.set_read_timeout(Some(TIMEOUT)).unwrap();
         let mut inbound = BufReader::new(socket);
         expect_pong(&mut inbound).unwrap();
-        assert!(
-            expect_quiet_after_unsubscribe(&mut inbound, Duration::from_millis(120)).is_err()
-        );
+        assert!(expect_quiet_after_unsubscribe(&mut inbound, Duration::from_millis(120)).is_err());
         server.join().unwrap();
     }
 
