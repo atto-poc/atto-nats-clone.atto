@@ -41,4 +41,3 @@ pub fn matches(p: [i64; 3], plen: i64, s: [i64; 3], slen: i64) -> bool {
     }
     slen == 3
 }
-

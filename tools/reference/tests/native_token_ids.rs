@@ -10,16 +10,15 @@ fn canonical(parts: [i64; 3], len: i64) -> bool {
         && parts[len as usize..].iter().all(|v| *v == 0)
 }
 
-
 #[test]
 fn boundary_and_reproducible_adversarial_identity_cases() {
-    const VALUES: [i64; 10] = [
-        i64::MIN, -1000, -3, -2, -1, 0, 1, 2, 1_000_000, i64::MAX,
-    ];
+    const VALUES: [i64; 10] = [i64::MIN, -1000, -3, -2, -1, 0, 1, 2, 1_000_000, i64::MAX];
     let mut seed: u64 = 0x5ead_1234_9fed_cafe;
     for _ in 0..200_000 {
         let mut pick = || {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             VALUES[(seed >> 32) as usize % VALUES.len()]
         };
         let p = [pick(), pick(), pick()];

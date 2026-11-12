@@ -66,7 +66,11 @@ fn measure<F: Fn(&Case) -> bool>(cases: &[Case], expected_per_scan: u64, op: F) 
 
 fn main() {
     println!("EVIDENCE_SCOPE=RUST_REFERENCE_ONLY_NOT_ATTO_COMPILER_OR_BROKER");
-    println!("HOST_PLATFORM={}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    println!(
+        "HOST_PLATFORM={}-{}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
     println!("RUST_BENCH_INPUT=precomputed_prevalidated_exact_star_gt_and_miss");
     println!("SUBSCRIBERS,STRING_VALIDATION_NS_PER_CANDIDATE,SCALAR_CACHED_NS_PER_CANDIDATE,RUST_ONLY_RATIO,EXPECTED_MATCHES_PER_SCAN");
     for subscribers in [1, 8, 64, 1024] {
@@ -76,16 +80,18 @@ fn main() {
             .filter(|c| {
                 let baseline = subject_matches(&c.pattern, &c.subject);
                 let cached = matches(c.p, c.plen, c.s, c.slen);
-                assert_eq!(baseline, cached, "semantic mismatch p={} s={}", c.pattern, c.subject);
+                assert_eq!(
+                    baseline, cached,
+                    "semantic mismatch p={} s={}",
+                    c.pattern, c.subject
+                );
                 baseline
             })
             .count() as u64;
         let string_ns = measure(&cases, expected, |c| {
             subject_matches(&c.pattern, &c.subject)
         });
-        let scalar_ns = measure(&cases, expected, |c| {
-            matches(c.p, c.plen, c.s, c.slen)
-        });
+        let scalar_ns = measure(&cases, expected, |c| matches(c.p, c.plen, c.s, c.slen));
         println!(
             "{subscribers},{string_ns:.2},{scalar_ns:.2},{:.2},{expected}",
             string_ns / scalar_ns
