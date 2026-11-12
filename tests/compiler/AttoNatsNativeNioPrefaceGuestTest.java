@@ -23,6 +23,19 @@ import static org.junit.jupiter.api.Assertions.*;
 final class AttoNatsNativeNioPrefaceGuestTest {
     private static final String EXPECTED_GUEST_BLOB = "a90be21ff21bc9944d90129dd119c072ee05c0f9";
 
+    // A peer may observe EOF or TCP RST when the async channel closes with
+    // unread invalid bytes. Both are terminal; neither may deliver a PONG.
+    static void expectPeerClosed(InputStream stream) throws Exception {
+        try {
+            assertEquals(-1, stream.read(), "unexpected server output before close");
+        } catch (java.net.SocketException reset) {
+            assertTrue(reset.getMessage() != null &&
+                    reset.getMessage().toLowerCase(java.util.Locale.ROOT)
+                            .contains("reset"),
+                    "unexpected socket failure: " + reset);
+        }
+    }
+
     static String line(InputStream stream) throws Exception {
         byte[] data = new byte[4096];
         int len = 0;
@@ -108,8 +121,7 @@ final class AttoNatsNativeNioPrefaceGuestTest {
                 client.getOutputStream().write(
                         new byte[] {'P', 'I', 'N', 'X', 13, 10});
                 client.getOutputStream().flush();
-                assertEquals(-1, client.getInputStream().read(),
-                        "invalid PING must close the one-client smoke socket");
+                expectPeerClosed(client.getInputStream());
             }
             running.get(10, TimeUnit.SECONDS);
         }
@@ -164,8 +176,7 @@ final class AttoNatsNativeNioPrefaceGuestTest {
                 client.getOutputStream().write(new byte[] {'P', 'I'});
                 client.getOutputStream().flush();
                 client.shutdownOutput();
-                assertEquals(-1, client.getInputStream().read(),
-                        "EOF in a partial PING must not emit PONG");
+                expectPeerClosed(client.getInputStream());
             }
             running.get(10, TimeUnit.SECONDS);
         }
