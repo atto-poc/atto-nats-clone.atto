@@ -34,6 +34,8 @@ jobs:
         run: bash ci/check-ephemeral-connect-auth-blobs.sh
       - name: Assert sealed Atto index source shape and independent model pins
         run: bash ci/check-sealed-index-v1-blobs.sh
+      - name: Validate pinned native Atto subject match contract (source only)
+        run: bash ci/check-subject-match-contract.sh
       - name: Validate authorized compiler gate without accessing compiler source
         run: |
           bash -n ci/run-local-native-nio-junit.sh

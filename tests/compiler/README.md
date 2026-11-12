@@ -45,3 +45,22 @@ On a separately authorized local JDK25/GraalVM machine, execute
 and opt-in environment listed in `docs/native-nio-preface.md`.
 This does **not** authorize any private compiler-source transfer or attest
 that application GitHub Actions ran a Java compiler.
+
+### Subject match optimizer gate (separate draft PR)
+
+The `AttoNatsSubjectMatchGuestTest.java` driver combines the **exact pinned**
+`subjects.atto` and `subject_match_contract.atto` sources and executes a
+real Atto guest for 512 repetitions of positive and negative NATS wildcard
+cases. Both files must be copied as matching Git blobs to an **already
+authorized** compiler carrier (no new private compiler source mirroring).
+Use:
+
+```sh
+mvn -B -ntp '-P!native-thread-unix' \
+  '-Dtest=AttoNatsSubjectMatchGuestTest' \
+  -Dsurefire.failIfNoSpecifiedTests=true test
+```
+
+This is correctness evidence only, **not** latency/throughput evidence. The
+source-only GitHub Actions gate validates Git blobs, namespace and the test
+driver file, but cannot replace an executed Java/GraalVM guest test.

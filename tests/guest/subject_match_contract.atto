@@ -1,0 +1,30 @@
+use namespace guest;
+
+// Joined to canonical src/core/subjects.atto by the exact-blob
+// compiler test. This is not a broker or throughput benchmark.
+pub routine main(): void {
+  let bool ok = true;
+  for (let int i = 0; i < 512; i = i + 1) {
+    if !subject_matches("orders.created", "orders.created") ||
+       !subject_matches("orders.*", "orders.created") ||
+       !subject_matches("orders.>", "orders.created.eu") ||
+       !subject_matches(">", "orders") ||
+       subject_matches("orders.>", "orders") ||
+       subject_matches("orders.*", "orders.created.eu") ||
+       subject_matches("orders..created", "orders.created") ||
+       subject_matches("orders.>.later", "orders.created.eu") ||
+       subject_matches("orders.cr*", "orders.created") ||
+       subject_matches("orders.created", "orders.crea>ted") ||
+       subject_matches("orders.created", "orders.created ") ||
+       subject_matches("orders.*", "orders.created\r") ||
+       subject_matches("orders.*", "orders..") then
+      ok = false;
+    fi
+  }
+  if ok then
+    stdio.println("ATTO_SUBJECT_MATCH_EXECUTED_PASS");
+  else
+    stdio.println("ATTO_SUBJECT_MATCH_EXECUTED_FAIL");
+  fi
+  return;
+}

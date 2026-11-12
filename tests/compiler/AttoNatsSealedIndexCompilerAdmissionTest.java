@@ -18,7 +18,7 @@ final class AttoNatsSealedIndexCompilerAdmissionTest {
     private static final String INDEX_BLOB =
             "0bb7383afc99be8f518ebc282be001cff3874923";
     private static final String SUBJECTS_BLOB =
-            "d38ee0b6236dff8851fb35025f57c89f5804f3b5";
+            "538a98c2ec79a4d859cd41ac6b85fde9f62e6869";
 
     private static String checkedSource(String path, String expected) throws Exception {
         byte[] bytes = Files.readAllBytes(Path.of(path));

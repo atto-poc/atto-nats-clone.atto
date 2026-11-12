@@ -62,15 +62,40 @@ pub fnc valid_subscribe_pattern(String pattern): bool {
 }
 
 pub fnc subject_matches(String pattern, String subject): bool {
-  if !valid_subscribe_pattern(pattern) || !valid_publish_subject(subject) then
+  // Tokenize each input exactly once. The previous implementation split
+  // both strings again after validating them (four splits per match).
+  if pattern == "" || subject == "" then
     return false;
   fi
   val pattern_parts = pattern.split_literal(".");
   val subject_parts = subject.split_literal(".");
+  if pattern_parts.size == 0 || subject_parts.size == 0 then
+    return false;
+  fi
+  // Authenticate/authorize and apply byte budgets at the ingress boundary.
+  // This pure matching helper still rejects malformed inputs on its own.
+  for (let int i = 0; i < subject_parts.size; i = i + 1) {
+    val String token = subject_parts.get(i);
+    if !valid_subject_token(token) || token.contains_literal("*") ||
+       token.contains_literal(">") then
+      return false;
+    fi
+  }
   for (let int i = 0; i < pattern_parts.size; i = i + 1) {
     val String token = pattern_parts.get(i);
+    if !valid_subject_token(token) then
+      return false;
+    fi
     if token == ">" then
+      // The terminal > matches at least one additional subject token.
+      if i != pattern_parts.size - 1 then
+        return false;
+      fi
       return subject_parts.size > i;
+    fi
+    if token != "*" &&
+       (token.contains_literal("*") || token.contains_literal(">")) then
+      return false;
     fi
     if i >= subject_parts.size then
       return false;
