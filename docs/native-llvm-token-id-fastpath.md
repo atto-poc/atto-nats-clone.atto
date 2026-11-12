@@ -35,3 +35,34 @@ subscription-state lowering, or two-client NATS performance.
 
 Do not transfer any new private LLVM compiler source to a carrier without
 required protected source-list approval and independent security review.
+
+## Executed native LLVM evidence — November 12, 2026
+
+**PASS** — [private LLVM compiler/AOT run #43242456278](https://github.com/voxletra/voxletra-e2e/actions/runs/43242456278), job `131266239262`, source app commit
+`b6feaff98576fc1969e73e88b69842073e221f36`, canonical guest
+blob `98c2a04516e0fad340ada166d05d68ee8962856d`. The carrier head
+`22d8310f647a986862bdf0097cade0089404ae62` is based on an
+**unchanged preprovisioned** historical LLVM compiler snapshot whose source
+PR head was `2ed5498098856cd7d1e8823934efa34a31c78914`; it is not
+current LLVM main.
+
+The workflow built the real `oreslang-llvmc` against LLVM 18.1.3,
+verified original compiler source files and their Git blobs, and emitted
+LLVM IR from the Atto guest after stripping only its verified first-line
+namespace header. Clang compiled two executable binaries. The O0 binary
+exited **42**, and the O2 binary exited **42**, with empty guest stdout
+and stderr; both jobs completed successfully. A prior run
+[#43242071153](https://github.com/voxletra/voxletra-e2e/actions/runs/43242071153)
+had compiled and run O0 successfully but failed afterward on a Bash
+receipt-variable expansion typo, which was corrected before this passing
+rerun.
+
+**PASS** — [AttoNATS source/reference CI #43242147644](https://github.com/atto-poc/atto-nats-clone.atto/actions/runs/43242147644),
+exact app guest/source commit `b6feaff98576fc1969e73e88b69842073e221f36`.
+This is Rust/source-only evidence, not LLVM execution.
+
+**Qualification ceiling:** Bounded scalar token-ID matching only on the
+historical compiler snapshot. The real pretokenized `Array<String>`
+AttoNATS PR #21 kernel, exact LLVM main, sealed actor state, async Bytes
+networking, authenticated NATS PUB/SUB/MSG and network performance are
+**NOT VERIFIED** by this run. No measured throughput or latency improvement.
