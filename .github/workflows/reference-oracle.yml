@@ -69,6 +69,15 @@ jobs:
           cargo test --manifest-path tools/guest-gate/Cargo.toml --all-targets --locked --verbose
           cargo test --manifest-path tools/tcp-interop/Cargo.toml --all-targets --locked --verbose
           cargo test --manifest-path tools/byte-transport/Cargo.toml --all-targets --locked --verbose
+      - name: Reproducible Rust-only cached-token reference microbenchmark
+        run: |
+          echo "BENCHMARK_SCOPE=RUST_REFERENCE_ONLY_NO_ATTO_COMPILER_OR_GUEST"
+          echo "BENCH_SOURCE_HEAD=$(git rev-parse HEAD)"
+          echo "BENCH_SOURCE_TREE=$(git rev-parse HEAD^{tree})"
+          rustc --version
+          uname -a
+          nproc
+          cargo run --manifest-path tools/reference/Cargo.toml --example bench_token_ids --release --locked
       - name: Strict Clippy (Rust-only tools)
         run: |
           cargo clippy --manifest-path tools/reference/Cargo.toml --all-targets --locked -- -D warnings
