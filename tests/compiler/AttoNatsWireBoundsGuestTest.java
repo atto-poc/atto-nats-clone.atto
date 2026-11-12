@@ -20,8 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * can be silently replaced: the Git blob digest must equal this pin.
  */
 final class AttoNatsWireBoundsGuestTest {
-    private static final String EXPECTED_SOURCE_BLOB =
-            "f2c53b273b83307d545a9c0756c1c1d49ad155ff";
+    private static final String EXPECTED_SOURCE_BLOB = "f2c53b273b83307d545a9c0756c1c1d49ad155ff";
 
     @Test void actualAttoGuestVerifiesBinaryBoundsAndNegativeCases() throws Exception {
         Path originalPath = Path.of("guest/atto-nats/wire_bounds.atto");
