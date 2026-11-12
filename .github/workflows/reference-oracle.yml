@@ -26,6 +26,24 @@ jobs:
         run: bash ci/check-atto-namespaces.sh
       - name: Verify exact Atto binary wire-bounds source blob
         run: bash ci/check-wire-bounds-blob.sh
+      - name: Negative mutation must fail the exact Atto source pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_file=src/net/wire_bounds.atto
+          saved="$(mktemp)"
+          cp "$source_file" "$saved"
+          trap 'cp "$saved" "$source_file"; rm -f "$saved"' EXIT
+          printf '\n// deliberate negative blob mutation\n' >> "$source_file"
+          if bash ci/check-wire-bounds-blob.sh > /dev/null 2>&1; then
+            echo "MUTATED_ATTO_WIRE_SOURCE_ADMITTED" >&2
+            exit 1
+          fi
+          cp "$saved" "$source_file"
+          rm -f "$saved"
+          trap - EXIT
+          bash ci/check-wire-bounds-blob.sh
+          echo "ATTO_WIRE_SOURCE_MUTATION_REJECTED=PASS"
       - name: Verify local-only compiler execution denies unauthorized invocation
         run: |
           bash -n ci/run-local-wire-bounds-junit.sh
