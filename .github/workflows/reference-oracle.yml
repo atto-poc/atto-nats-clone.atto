@@ -30,6 +30,8 @@ jobs:
         run: bash ci/check-core-pub-framing-blobs.sh
       - name: Verify canonical Atto CONNECT SUB UNSUB admission guest and compiler test
         run: bash ci/check-control-admission-blobs.sh
+      - name: Verify source-only native Atto ephemeral CONNECT credential admission pins
+        run: bash ci/check-ephemeral-connect-auth-blobs.sh
       - name: Validate authorized compiler gate without accessing compiler source
         run: |
           bash -n ci/run-local-native-nio-junit.sh

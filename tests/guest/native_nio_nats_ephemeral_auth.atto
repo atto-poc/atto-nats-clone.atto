@@ -1,0 +1,402 @@
+use namespace guest;
+
+// TEST-ONLY native Atto credential admission: bounded flat CONNECT JSON.
+// Exactly one 64-character lower-case hex auth_token must equal a per-test
+// random value supplied AFTER canonical source blob validation. The test
+// harness injects the token into __EXPECTED_AUTH_TOKEN_BYTES__ at runtime.
+// NO persistent secret storage, TLS, account capabilities or subject ACLs.
+// Unknown keys, duplicate keys, JSON escapes and malformed input fail closed.
+// SUB/UNSUB remain syntax-only and are deliberately discarded.
+// This fixture is NOT a NATS server, production authentication or authorization.
+pub async routine main(): void {
+  val listener = await network.listen_async("127.0.0.1", __PORT__);
+  val socket = await listener.accept_async();
+  val List<int> info = [73, 78, 70, 79, 32, 123, 34, 115, 101, 114, 118, 101, 114, 95, 105, 100, 34, 58, 34, 97, 116, 116, 111, 45, 110, 97, 116, 115, 45, 110, 97, 116, 105, 118, 101, 45, 110, 105, 111, 45, 112, 114, 111, 98, 101, 34, 44, 34, 118, 101, 114, 115, 105, 111, 110, 34, 58, 34, 48, 46, 48, 46, 48, 34, 44, 34, 109, 97, 120, 95, 112, 97, 121, 108, 111, 97, 100, 34, 58, 49, 48, 52, 56, 53, 55, 54, 125, 13, 10];
+  await socket.write_bytes_async(info);
+
+  // Per-test ephemeral secret: never checked into Git or logged.
+  val List<int> expected_token = [__EXPECTED_AUTH_TOKEN_BYTES__];
+  val List<int> key_auth = [97, 117, 116, 104, 95, 116, 111, 107, 101, 110];
+  val List<int> key_verbose = [118, 101, 114, 98, 111, 115, 101];
+  val List<int> key_pedantic = [112, 101, 100, 97, 110, 116, 105, 99];
+  val List<int> suffix_true = [114, 117, 101];
+  val List<int> suffix_false = [97, 108, 115, 101];
+  let bool connect_seen = false;
+  let bool auth_seen = false;
+  let bool verbose_seen = false;
+  let bool pedantic_seen = false;
+  let int key_kind = 0;
+  let int key_index = 0;
+  let bool possible_auth = true;
+  let bool possible_verbose = true;
+  let bool possible_pedantic = true;
+  let int token_index = 0;
+  let int token_mismatch = 0;
+  let int bool_index = 0;
+  let int state = 0;
+  let int control_bytes = 0;
+  let int subject_bytes = 0;
+  let int segment_bytes = 0;
+  let int wildcard_kind = 0;
+  let int token_bytes = 0;
+  let int sid_bytes = 0;
+  let bool sid_candidate = true;
+  let int max_messages = 0;
+  let int max_digits = 0;
+  let bool max_leading_zero = false;
+
+  loop {
+    val chunk = await socket.read_bytes_async(4096);
+    if chunk.size == 0; do
+      // EOF discards an incomplete control frame, never authenticates it.
+      await socket.close_async();
+      await listener.close_async();
+      return;
+    fi
+    for (let int i = 0; i < chunk.size; i = i + 1) {
+      val int b = chunk[i];
+      let bool invalid = false;
+      control_bytes = control_bytes + 1;
+      if control_bytes > 4096 then invalid = true; fi
+
+      if state == 0 then
+        if b == 80 then
+          state = 1;
+        elif b == 67 && !connect_seen then
+          state = 40;
+        elif b == 83 && connect_seen then
+          state = 60;
+        elif b == 85 && connect_seen then
+          state = 80;
+        else
+          invalid = true;
+        fi
+      elif state == 1 then
+        if b == 73 then state = 2; else invalid = true; fi
+      elif state == 2 then
+        if b == 78 then state = 3; else invalid = true; fi
+      elif state == 3 then
+        if b == 71 then state = 4; else invalid = true; fi
+      elif state == 4 then
+        if b == 13 then state = 5; else invalid = true; fi
+      elif state == 5 then
+        if b == 10 then
+          state = 0;
+          control_bytes = 0;
+          val List<int> pong = [80, 79, 78, 71, 13, 10];
+          await socket.write_bytes_async(pong);
+        else
+          invalid = true;
+        fi
+      elif state == 40 then
+        if b == 79 then state = 41; else invalid = true; fi
+      elif state == 41 then
+        if b == 78 then state = 42; else invalid = true; fi
+      elif state == 42 then
+        if b == 78 then state = 43; else invalid = true; fi
+      elif state == 43 then
+        if b == 69 then state = 44; else invalid = true; fi
+      elif state == 44 then
+        if b == 67 then state = 45; else invalid = true; fi
+      elif state == 45 then
+        if b == 84 then state = 46; else invalid = true; fi
+      elif state == 46 then
+        if b == 32 then state = 47; else invalid = true; fi
+      elif state == 47 then
+        if b == 123 then
+          state = 100;
+        else
+          invalid = true;
+        fi
+      // Key required after '{' or comma; reject {} and trailing comma.
+      elif state == 100 then
+        if b == 32 then
+          // Whitespace between JSON tokens is legal.
+          state = 100;
+        elif b == 34 then
+          state = 101;
+          key_index = 0;
+          possible_auth = true;
+          possible_verbose = true;
+          possible_pedantic = true;
+        else
+          invalid = true;
+        fi
+      elif state == 101 then
+        if b == 34 then
+          if possible_auth && key_index == key_auth.size && !auth_seen then
+            key_kind = 1;
+            state = 102;
+          elif possible_verbose && key_index == key_verbose.size && !verbose_seen then
+            key_kind = 2;
+            state = 102;
+          elif possible_pedantic && key_index == key_pedantic.size && !pedantic_seen then
+            key_kind = 3;
+            state = 102;
+          else
+            // Wrong/duplicate key, escape, or unapproved field.
+            invalid = true;
+          fi
+        elif (b >= 97 && b <= 122) || b == 95 then
+          if key_index >= 24 then invalid = true; fi
+          if possible_auth then
+            if key_index >= key_auth.size then
+              possible_auth = false;
+            elif b != key_auth[key_index] then
+              possible_auth = false;
+            fi
+          fi
+          if possible_verbose then
+            if key_index >= key_verbose.size then
+              possible_verbose = false;
+            elif b != key_verbose[key_index] then
+              possible_verbose = false;
+            fi
+          fi
+          if possible_pedantic then
+            if key_index >= key_pedantic.size then
+              possible_pedantic = false;
+            elif b != key_pedantic[key_index] then
+              possible_pedantic = false;
+            fi
+          fi
+          key_index = key_index + 1;
+        else
+          invalid = true;
+        fi
+      elif state == 102 then
+        if b == 32 then
+          state = 102;
+        elif b == 58 then
+          state = 103;
+        else
+          invalid = true;
+        fi
+      elif state == 103 then
+        if b == 32 then
+          state = 103;
+        elif key_kind == 1 && b == 34 then
+          token_index = 0;
+          token_mismatch = 0;
+          state = 104;
+        elif key_kind != 1 && b == 116 then
+          bool_index = 0;
+          state = 105;
+        elif key_kind != 1 && b == 102 then
+          bool_index = 0;
+          state = 106;
+        else
+          invalid = true;
+        fi
+      elif state == 104 then
+        if b == 34 then
+          if token_index == 64 then
+            auth_seen = true;
+            state = 110;
+          else
+            invalid = true;
+          fi
+        elif token_index >= 64 then
+          invalid = true;
+        elif (b >= 48 && b <= 57) || (b >= 97 && b <= 102) then
+          if b != expected_token[token_index] then
+            token_mismatch = token_mismatch + 1;
+          fi
+          token_index = token_index + 1;
+        else
+          invalid = true;
+        fi
+      elif state == 105 then
+        if b == suffix_true[bool_index] then
+          bool_index = bool_index + 1;
+          if bool_index == suffix_true.size then
+            if key_kind == 2 then verbose_seen = true; else pedantic_seen = true; fi
+            state = 110;
+          fi
+        else
+          invalid = true;
+        fi
+      elif state == 106 then
+        if b == suffix_false[bool_index] then
+          bool_index = bool_index + 1;
+          if bool_index == suffix_false.size then
+            if key_kind == 2 then verbose_seen = true; else pedantic_seen = true; fi
+            state = 110;
+          fi
+        else
+          invalid = true;
+        fi
+      elif state == 110 then
+        if b == 32 then
+          state = 110;
+        elif b == 44 then
+          state = 100;
+        elif b == 125 then
+          state = 111;
+        else
+          invalid = true;
+        fi
+      elif state == 111 then
+        if b == 13 then state = 112; else invalid = true; fi
+      elif state == 112 then
+        if b == 10 && auth_seen && token_index == 64 && token_mismatch == 0 then
+          // Only the exact ephemeral credential enables further syntax.
+          // This does not issue an actor/session authorization capability.
+          connect_seen = true;
+          state = 0;
+          control_bytes = 0;
+        else
+          invalid = true;
+        fi
+      elif state == 60 then
+        if b == 85 then state = 61; else invalid = true; fi
+      elif state == 61 then
+        if b == 66 then state = 62; else invalid = true; fi
+      elif state == 62 then
+        if b == 32 then
+          state = 63;
+          subject_bytes = 0;
+          segment_bytes = 0;
+          wildcard_kind = 0;
+        else
+          invalid = true;
+        fi
+      elif state == 63 then
+        if b == 32 then
+          if segment_bytes == 0 then
+            invalid = true;
+          else
+            state = 64;
+            token_bytes = 0;
+            sid_candidate = true;
+          fi
+        elif b == 46 then
+          if segment_bytes == 0 || wildcard_kind == 2 then
+            invalid = true;
+          else
+            subject_bytes = subject_bytes + 1;
+            segment_bytes = 0;
+            wildcard_kind = 0;
+          fi
+        elif b == 42 || b == 62 then
+          if segment_bytes != 0 then
+            invalid = true;
+          else
+            subject_bytes = subject_bytes + 1;
+            segment_bytes = 1;
+            if b == 42 then wildcard_kind = 1; else wildcard_kind = 2; fi
+          fi
+        elif b >= 33 && b <= 126 then
+          if wildcard_kind != 0 then
+            invalid = true;
+          else
+            subject_bytes = subject_bytes + 1;
+            segment_bytes = segment_bytes + 1;
+          fi
+        else
+          invalid = true;
+        fi
+        if subject_bytes > 1024 then invalid = true; fi
+      elif state == 64 then
+        if b == 13 then
+          if token_bytes == 0 || !sid_candidate then
+            invalid = true;
+          else
+            state = 66;
+          fi
+        elif b == 32 then
+          if token_bytes == 0 then
+            invalid = true;
+          else
+            state = 65;
+            sid_bytes = 0;
+          fi
+        elif (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 45 then
+          token_bytes = token_bytes + 1;
+          if b == 95 || b == 45 then sid_candidate = false; fi
+          if token_bytes > 64 then invalid = true; fi
+        else
+          invalid = true;
+        fi
+      elif state == 65 then
+        if b == 13 then
+          if sid_bytes == 0 then invalid = true; else state = 66; fi
+        elif (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) then
+          sid_bytes = sid_bytes + 1;
+          if sid_bytes > 64 then invalid = true; fi
+        else
+          invalid = true;
+        fi
+      elif state == 66 then
+        if b == 10 then
+          state = 0;
+          control_bytes = 0;
+        else
+          invalid = true;
+        fi
+      elif state == 80 then
+        if b == 78 then state = 81; else invalid = true; fi
+      elif state == 81 then
+        if b == 83 then state = 82; else invalid = true; fi
+      elif state == 82 then
+        if b == 85 then state = 83; else invalid = true; fi
+      elif state == 83 then
+        if b == 66 then state = 84; else invalid = true; fi
+      elif state == 84 then
+        if b == 32 then
+          state = 85;
+          sid_bytes = 0;
+        else
+          invalid = true;
+        fi
+      elif state == 85 then
+        if b == 13 then
+          if sid_bytes == 0 then invalid = true; else state = 88; fi
+        elif b == 32 then
+          if sid_bytes == 0 then
+            invalid = true;
+          else
+            max_messages = 0;
+            max_digits = 0;
+            max_leading_zero = false;
+            state = 86;
+          fi
+        elif (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) then
+          sid_bytes = sid_bytes + 1;
+          if sid_bytes > 64 then invalid = true; fi
+        else
+          invalid = true;
+        fi
+      elif state == 86 then
+        if b == 13 then
+          if max_digits == 0 then invalid = true; else state = 88; fi
+        elif b >= 48 && b <= 57 then
+          if max_digits >= 7 || (max_digits > 0 && max_leading_zero) then
+            invalid = true;
+          else
+            if max_digits == 0 then max_leading_zero = b == 48; fi
+            max_messages = max_messages * 10 + b - 48;
+            max_digits = max_digits + 1;
+            if max_messages > 1000000 then invalid = true; fi
+          fi
+        else
+          invalid = true;
+        fi
+      elif state == 88 then
+        if b == 10 then
+          state = 0;
+          control_bytes = 0;
+        else
+          invalid = true;
+        fi
+      else
+        invalid = true;
+      fi
+      if invalid then
+        await socket.close_async();
+        await listener.close_async();
+        return;
+      fi
+    }
+  }
+}
