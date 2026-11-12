@@ -14,7 +14,6 @@ pub async routine main(): void {
   // Bounded incremental decoder: no UTF-8 conversion, sync I/O, or heap-
   // growing line accumulator. Only PING is authorized by this smoke fixture.
   val List<int> ping = [80, 73, 78, 71, 13, 10];
-  val List<int> pong = [80, 79, 78, 71, 13, 10];
   let int matched = 0;
   loop {
     val chunk = await socket.read_bytes_async(4096);
@@ -33,6 +32,9 @@ pub async routine main(): void {
       fi
       matched = matched + 1;
       if matched == ping.size; do
+        // Each async write consumes a fresh loop-local byte buffer.
+        // Reusing an outer List would violate Atto ownership on next PING.
+        val List<int> pong = [80, 79, 78, 71, 13, 10];
         await socket.write_bytes_async(pong);
         matched = 0;
       fi

@@ -39,7 +39,7 @@ NIO2 guest; the draft PR stays open if that execution is unavailable.
 
 ### Canonical guest identity
 
-Source Git blob (unchanged by `__PORT__` substitution): `a90be21ff21bc9944d90129dd119c072ee05c0f9`.
+Source Git blob (unchanged by `__PORT__` substitution): `25249bf44d0026da71c0b58263314d61ac8c7535`.
 The Java test recomputes the original Git blob digest **before** substituting
 the ephemeral port; `ci/check-native-guest-blob.sh` checks that the exact
 same expected blob is pinned in the canonical Java test on every PR run.
@@ -91,3 +91,13 @@ half-closes the client write direction. The Atto async socket must return
 EOF, close without emitting a phantom PONG, and terminate promptly.
 The authorized local Maven gate fails closed unless at least two tests
 actually run with zero errors/failures/skips. This is **not** a broker test.
+
+### Compiler-backed ownership correction
+
+The first real post-namespace carrier execution reached the Atto ownership
+checker and rejected moving one outer `pong` List from a repeating loop.
+This change constructs a fresh scoped List per completed six-byte PING and
+moves that unique buffer into `write_bytes_async`. Do **not** weaken the
+compiler ownership rule, silently copy guest buffers or strip the
+`use namespace guest;` header. The next exact-source carrier run must prove
+both JUnit cases complete.

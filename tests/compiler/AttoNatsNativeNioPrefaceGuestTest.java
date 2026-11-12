@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Real Atto NIO2 INFO/PING/PONG fragmented/pipelined guest; not a broker. */
 final class AttoNatsNativeNioPrefaceGuestTest {
-    private static final String EXPECTED_GUEST_BLOB = "a90be21ff21bc9944d90129dd119c072ee05c0f9";
+    private static final String EXPECTED_GUEST_BLOB = "25249bf44d0026da71c0b58263314d61ac8c7535";
 
     // A peer may observe EOF or TCP RST when the async channel closes with
     // unread invalid bytes. Both are terminal; neither may deliver a PONG.
