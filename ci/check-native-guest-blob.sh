@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source_file="tests/guest/native_nio_nats_preface.atto"
 test_file="tests/compiler/AttoNatsNativeNioPrefaceGuestTest.java"
-expected="$(sed -nE 's/.*EXPECTED_GUEST_BLOB = "([[:xdigit:]]{40})";/\\1/p' "$test_file")"
+expected="$(sed -nE 's/.*EXPECTED_GUEST_BLOB = "([[:xdigit:]]{40})";/\1/p' "$test_file")"
 if [[ ! "$expected" =~ ^[[:xdigit:]]{40}$ ]]; then
   echo "NATIVE_GUEST_PIN_INVALID" >&2
   exit 1
