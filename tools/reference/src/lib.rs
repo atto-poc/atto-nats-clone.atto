@@ -550,6 +550,56 @@ mod tests {
     }
 
     #[test]
+    fn binary_publish_boundary_vectors_match_atto_wire_contract() {
+        // Rust is an independent oracle, NOT proof that the Atto helpers
+        // compiled or executed. The canonical guest JUnit is separate.
+        let mut frame = b"PUB orders.created 0002\r\n".to_vec();
+        frame.extend_from_slice(&[0, 255, b'\r', b'\n']);
+        let parsed = Decoder::new().push(&frame).unwrap();
+        assert_eq!(
+            parsed,
+            vec![Frame::Publish {
+                subject: "orders.created".into(),
+                reply: None,
+                headers: Vec::new(),
+                payload: vec![0, 255],
+            }]
+        );
+
+        let empty = Decoder::new().push(b"PUB orders.created 0\r\n\r\n").unwrap();
+        assert_eq!(empty.len(), 1);
+        assert!(matches!(&empty[0], Frame::Publish { payload, .. } if payload.is_empty()));
+
+        // The final CRLF must be outside the declared body, even if the
+        // opaque payload itself contains arbitrary CRLF and NUL bytes.
+        let mut decoder = Decoder::new();
+        assert!(decoder.push(b"PUB f 3\r\n\r\n\0\r").unwrap().is_empty());
+        let completed = decoder.push(b"\n").unwrap();
+        assert_eq!(completed.len(), 1);
+        assert!(matches!(&completed[0], Frame::Publish { payload, .. } if payload == b"\r\n\0"));
+    }
+
+    #[test]
+    fn decimal_payload_lengths_reject_overflow_and_non_digits() {
+        for line in [
+            b"PUB f -1\r\n".as_slice(),
+            b"PUB f +1\r\n",
+            b"PUB f 1.0\r\n",
+            b"PUB f 1048577\r\n",
+            b"PUB f 9999999999999999999999999999999999\r\n",
+            b"PUB f 1e1\r\n",
+        ] {
+            assert_eq!(Decoder::new().push(line), Err(Error::InvalidLength));
+        }
+        let mut at_limit = format!("PUB f {MAX_PAYLOAD}\r\n").into_bytes();
+        at_limit.resize(at_limit.len() + MAX_PAYLOAD, 0);
+        at_limit.extend_from_slice(b"\r\n");
+        let frames = Decoder::new().push(&at_limit).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert!(matches!(&frames[0], Frame::Publish { payload, .. } if payload.len() == MAX_PAYLOAD));
+    }
+
+    #[test]
     fn refuses_unbounded_control_lines_and_frames() {
         let mut decoder = Decoder::new();
         assert_eq!(decoder.push(&vec![b'x'; 4097]), Err(Error::Limit));
