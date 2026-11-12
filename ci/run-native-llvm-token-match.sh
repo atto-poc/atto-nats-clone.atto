@@ -45,11 +45,14 @@ for level in 0 2; do
   ORES_NO_GC_IR_AUDIT="$llvm/build/oreslang-no-gc-ir-audit" \
   ORESLANG_LLVM_AOT_OPT_LEVEL="$level" \
   bash "$llvm/scripts/compile-aot.sh" "$dir/atto-nats-token-match.atto" "$dir/nats-${level}"
-  "$dir/nats-${level}" >"$dir/actual-${level}.stdout" 2>"$dir/actual-${level}.stderr"
+  # NativeStringRegion's output reactor explicitly rejects regular-file stdout.
+  # A pipe is mandatory; pipefail above still propagates the guest's real exit.
+  # Do not substitute a host-side expected marker for native guest output.
+  "$dir/nats-${level}" 2>"$dir/actual-${level}.stderr" | cat >"$dir/actual-${level}.stdout"
   test ! -s "$dir/actual-${level}.stderr"
   cmp "$dir/expected.stdout" "$dir/actual-${level}.stdout"
   test -s "$dir/nats-${level}"
-  printf 'ATTO_NATS_LLVM_O%s_NATIVE_EXECUTION=PASS\n' "$level"
+  printf 'ATTO_NATS_LLVM_O%s_NATIVE_GUEST_PIPE_EXECUTION=PASS\n' "$level"
 done
 echo 'ATTO_NATS_REAL_BROKER_EXECUTED=false'
 echo 'ATTO_NATS_SPEEDUP_MEASURED=false'
