@@ -1,0 +1,72 @@
+use namespace guest;
+
+// Narrow native LLVM AOT acceptance slice for prevalidated NATS token IDs.
+// This is REAL Atto source; no Rust/Java/C host routing function is involved.
+// Trusted ingress must validate and intern literal tokens (positive IDs),
+// '*' to -1 and terminal '>' to -2 BEFORE calling the helper. Numeric IDs
+// from clients are never authenticated capabilities or deliverable tickets.
+// Fixed max 3-token positive corpus only; not a full NATS broker or router.
+fnc match_token_ids(
+    int p0, int p1, int p2, int plen,
+    int s0, int s1, int s2, int slen
+): bool {
+  if plen < 1 || plen > 3 || slen < 1 || slen > 3 then
+    return false;
+  fi
+  // Publish subjects must contain positive, validated literal IDs only.
+  if s0 <= 0 || (slen > 1 && s1 <= 0) ||
+     (slen > 2 && s2 <= 0) then
+    return false;
+  fi
+  if p0 == -2 then
+    return plen == 1 && slen >= 1;
+  fi
+  if p0 == 0 || p0 < -2 || (p0 != -1 && p0 != s0) then
+    return false;
+  fi
+  if plen == 1 then
+    return slen == 1;
+  fi
+  if p1 == -2 then
+    return plen == 2 && slen > 1;
+  fi
+  if p1 == 0 || p1 < -2 || (p1 != -1 && p1 != s1) ||
+     slen < 2 then
+    return false;
+  fi
+  if plen == 2 then
+    return slen == 2;
+  fi
+  if p2 == -2 then
+    return slen > 2;
+  fi
+  if p2 == 0 || p2 < -2 || (p2 != -1 && p2 != s2) then
+    return false;
+  fi
+  return slen == 3;
+}
+
+pub fnc main(): int {
+  for (let int i = 0; i < 256; i = i + 1) {
+    if !match_token_ids(101, 202, 303, 3, 101, 202, 303, 3) ||
+       !match_token_ids(101, -1, 303, 3, 101, 202, 303, 3) ||
+       !match_token_ids(101, -2, 0, 2, 101, 202, 303, 3) ||
+       !match_token_ids(-2, 0, 0, 1, 101, 202, 303, 3) ||
+       !match_token_ids(101, 202, -2, 3, 101, 202, 303, 3) ||
+       match_token_ids(101, -2, 0, 2, 101, 0, 0, 1) ||
+       match_token_ids(101, -1, 0, 2, 101, 202, 303, 3) ||
+       match_token_ids(101, 202, 0, 2, 101, 202, 303, 3) ||
+       match_token_ids(101, 202, 303, 3, 101, 202, 0, 2) ||
+       match_token_ids(101, -2, 0, 3, 101, 202, 303, 3) ||
+       match_token_ids(-2, 101, 0, 2, 101, 202, 0, 2) ||
+       match_token_ids(101, -3, 0, 2, 101, 202, 0, 2) ||
+       match_token_ids(101, -1, 0, 2, 101, -1, 0, 2) ||
+       match_token_ids(101, -1, 0, 2, 101, 0, 0, 2) ||
+       match_token_ids(0, 0, 0, 1, 101, 0, 0, 1) ||
+       match_token_ids(101, 0, 0, 4, 101, 202, 303, 3) then
+      return 1;
+    fi
+  }
+  // Exit 42 is a guest-origin observable marker, not a host oracle.
+  return 42;
+}
