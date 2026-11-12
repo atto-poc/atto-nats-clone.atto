@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 atto=src/core/sealed_subscription_index_v1.atto
 model=tools/reference/src/sealed_index_v1.rs
 expected_atto=0bb7383afc99be8f518ebc282be001cff3874923
-expected_model=05701233ff664af6ac431d0c57d27d0b714cf952
+expected_model=7db88de92a9120f6291a211fd09689cb7fafc3a9
 test "$(git hash-object "$atto")" = "$expected_atto"
 test "$(git hash-object "$model")" = "$expected_model"
 test "$(git rev-parse "HEAD:$atto")" = "$expected_atto"

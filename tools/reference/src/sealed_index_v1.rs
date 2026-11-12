@@ -128,9 +128,7 @@ impl TwoSlotIndex {
 
     /// Snapshot candidates; they MUST be reauthorized at admission/delivery.
     pub fn candidates(&self, subject: &str, expected_generation: u64) -> Vec<Candidate> {
-        if self.sealed
-            || self.generation != expected_generation
-            || !valid_publish_subject(subject)
+        if self.sealed || self.generation != expected_generation || !valid_publish_subject(subject)
         {
             return Vec::new();
         }
