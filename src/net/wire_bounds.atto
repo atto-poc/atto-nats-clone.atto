@@ -6,6 +6,33 @@ use namespace net;
 // Call them only on an already bounded, framed byte span; a connection's
 // incremental decoder must retain partial input between await boundaries.
 
+// Return the offset of a complete CRLF-terminated control line, -1 if
+// awaiting more bytes, or -2 for a malformed/oversized line. The input may
+// already contain pipelined binary data *after* the first CRLF: never inspect
+// those bytes as text. The connection reader limits the entire pending buffer
+// separately and must stop on -2 rather than resynchronizing after garbage.
+pub fnc bounded_control_line_end(List<int> pending): int {
+  for (let int i = 0; i < pending.size; i = i + 1) {
+    if i > 4096 then
+      return -2;
+    fi
+    val int byte = pending[i];
+    if byte == 13 then
+      if i + 1 == pending.size then
+        return -1;
+      fi
+      if pending[i + 1] != 10 then
+        return -2;
+      fi
+      return i;
+    fi
+    if byte < 32 or byte > 126 or i >= 4096 then
+      return -2;
+    fi
+  }
+  return -1;
+}
+
 // The control-line contents exclude the terminating CRLF. We initially
 // admit a strict printable-ASCII subset; UTF-8/JSON admission is a separate
 // verified capability, not a reason to pass unvalidated bytes through.
