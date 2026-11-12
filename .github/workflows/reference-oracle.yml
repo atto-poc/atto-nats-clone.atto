@@ -40,6 +40,14 @@ jobs:
         run: bash ci/check-pretokenized-match-blobs.sh
       - name: Verify native LLVM scalar token-id guest source pin (source only)
         run: bash ci/check-native-llvm-token-id-blobs.sh
+      - name: Deny unprovisioned native LLVM scalar execution
+        run: |
+          bash -n ci/run-native-llvm-scalar-routing.sh
+          if env -u ATTO_NATS_LLVM_CHECKOUT -u ATTO_NATS_LLVM_EXPECTED_SHA bash ci/run-native-llvm-scalar-routing.sh > /dev/null 2>&1; then
+            echo 'UNAUTHORIZED_LLVM_SCALAR_EXECUTION_ADMITTED' >&2
+            exit 1
+          fi
+          echo 'NATIVE_LLVM_SCALAR_DEFAULT_DENY=PASS'
       - name: Validate authorized compiler gate without accessing compiler source
         run: |
           bash -n ci/run-local-native-nio-junit.sh

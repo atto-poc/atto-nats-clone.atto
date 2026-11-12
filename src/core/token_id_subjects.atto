@@ -1,0 +1,56 @@
+use namespace core;
+
+// Pure bounded Core NATS matching kernel for canonically zero-padded token IDs.
+// Called only with trusted, INTERNED AND VALIDATED literal IDs from admission;
+// > maps to -2 and * to -1 in subscription filters. IDs are NOT session,
+// account, ACL, or delivery capabilities. The caller must separately fence
+// policy revision, tenant, session and router generation before enqueueing.
+// Max three tokens; migrate to a bounded vector before real broker use.
+pub fnc match_token_ids(
+    int p0, int p1, int p2, int plen,
+    int s0, int s1, int s2, int slen
+): bool {
+  if plen < 1 || plen > 3 || slen < 1 || slen > 3 then
+    return false;
+  fi
+  // Fixed-width canonical representation. Unused slots must be zero.
+  // Reject trailing hidden IDs/wildcards even if the logical lengths match.
+  if (plen < 2 && (p1 != 0 || p2 != 0)) ||
+     (plen < 3 && p2 != 0) ||
+     (slen < 2 && (s1 != 0 || s2 != 0)) ||
+     (slen < 3 && s2 != 0) then
+    return false;
+  fi
+  // Publish subjects must contain positive, validated literal IDs only.
+  if s0 <= 0 || (slen > 1 && s1 <= 0) ||
+     (slen > 2 && s2 <= 0) then
+    return false;
+  fi
+  if p0 == -2 then
+    return plen == 1 && slen >= 1;
+  fi
+  if p0 == 0 || p0 < -2 || (p0 != -1 && p0 != s0) then
+    return false;
+  fi
+  if plen == 1 then
+    return slen == 1;
+  fi
+  if p1 == -2 then
+    return plen == 2 && slen > 1;
+  fi
+  if p1 == 0 || p1 < -2 || (p1 != -1 && p1 != s1) ||
+     slen < 2 then
+    return false;
+  fi
+  if plen == 2 then
+    return slen == 2;
+  fi
+  if p2 == -2 then
+    return slen > 2;
+  fi
+  if p2 == 0 || p2 < -2 || (p2 != -1 && p2 != s2) then
+    return false;
+  fi
+  return slen == 3;
+}
+
