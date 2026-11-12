@@ -114,4 +114,61 @@ final class AttoNatsNativeNioPrefaceGuestTest {
             running.get(10, TimeUnit.SECONDS);
         }
     }
+    @Test void partialPingOnClientEofClosesWithoutPong() throws Exception {
+        int port;
+        try (ServerSocket portProbe = new ServerSocket(0, 1,
+                InetAddress.getByAddress(new byte[] {127, 0, 0, 1}))) {
+            port = portProbe.getLocalPort();
+        }
+        byte[] originalGuest = Files.readAllBytes(Path.of(
+                "guest/atto-nats/native_nio_nats_preface.atto"));
+        MessageDigest sha = MessageDigest.getInstance("SHA-1");
+        sha.update(("blob " + originalGuest.length + "\0").getBytes(
+                StandardCharsets.US_ASCII));
+        sha.update(originalGuest);
+        assertEquals(EXPECTED_GUEST_BLOB, HexFormat.of().formatHex(sha.digest()));
+        String source = new String(originalGuest, StandardCharsets.UTF_8)
+                .replace("__PORT__", Integer.toString(port));
+        assertDoesNotThrow(() -> OresCompiler.parseAndTypeCheck(source));
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            Future<?> running = executor.submit(() -> {
+                try (Context ctx = Context.newBuilder(OresLanguage.ID)
+                        .allowAllAccess(false)
+                        .arguments(OresLanguage.ID,
+                                new String[] {"--ores-capabilities=NETWORK"})
+                        .build()) {
+                    ctx.eval(Source.newBuilder(OresLanguage.ID, source,
+                            "atto-nats-native-nio-partial-eof.atto")
+                            .mimeType(OresLanguage.MIME_TYPE).build());
+                } catch (Exception e) {
+                    throw new RuntimeException("Atto-native EOF guest failed", e);
+                }
+            });
+            Socket connected = null;
+            for (int i = 0; i < 120; i++) {
+                if (running.isDone()) {
+                    running.get(1, TimeUnit.SECONDS);
+                    break;
+                }
+                try {
+                    connected = new Socket("127.0.0.1", port);
+                    break;
+                } catch (java.net.ConnectException starting) {
+                    Thread.sleep(50); // External test-client wait only.
+                }
+            }
+            assertNotNull(connected, "real Atto listener failed to start");
+            try (Socket client = connected) {
+                client.setSoTimeout(5000);
+                assertTrue(line(client.getInputStream()).startsWith("INFO {"));
+                client.getOutputStream().write(new byte[] {'P', 'I'});
+                client.getOutputStream().flush();
+                client.shutdownOutput();
+                assertEquals(-1, client.getInputStream().read(),
+                        "EOF in a partial PING must not emit PONG");
+            }
+            running.get(10, TimeUnit.SECONDS);
+        }
+    }
+
 }

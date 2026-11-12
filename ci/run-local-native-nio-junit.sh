@@ -100,8 +100,8 @@ for key in skipped errors failures; do
     exit 1
   fi
 done
-if [[ ! "$suite" =~ tests=\"([0-9]+)\" ]] || (( ${BASH_REMATCH[1]:-0} < 1 )); then
-  echo "ATTO_NIO_JUNIT_ZERO_TESTS" >&2
+if [[ ! "$suite" =~ tests=\"([0-9]+)\" ]] || (( ${BASH_REMATCH[1]:-0} < 2 )); then
+  echo "ATTO_NIO_JUNIT_LESS_THAN_TWO_TESTS" >&2
   exit 1
 fi
 echo "ATTO_NIO_GUEST_EXECUTED=PASS"

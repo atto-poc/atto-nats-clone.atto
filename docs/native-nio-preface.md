@@ -81,3 +81,13 @@ The temporary worktree is removed on exit. A source-only CI pass is
 **never** converted into a Java compiler execution receipt.
 The script does not mint permissions to mirror private Java source:
 source CI exposure issue #962 and runner issue #963 remain separate blockers.
+
+### EOF-in-partial-frame compiler regression
+
+The canonical Java JUnit suite now contains **two** required real-guest
+executions. In addition to split/pipelined PING and malformed close,
+`partialPingOnClientEofClosesWithoutPong` sends a partial PING and then
+half-closes the client write direction. The Atto async socket must return
+EOF, close without emitting a phantom PONG, and terminate promptly.
+The authorized local Maven gate fails closed unless at least two tests
+actually run with zero errors/failures/skips. This is **not** a broker test.
