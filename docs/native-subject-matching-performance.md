@@ -53,5 +53,28 @@ identical MSG delivery, unsubscribe isolation, generation fencing and bounded
 queue behavior. Compare with upstream nats-server only when both paths are
 real executing brokers on the same host.
 
-**Status:** source optimization proposed; compiler and guest execution not yet
-demonstrated for this exact edited source; no verified speedup.
+## Executed verification receipts (2026-11-12)
+
+- App source/reference run
+  [#43235966188](https://github.com/atto-poc/atto-nats-clone.atto/actions/runs/43235966188)
+  succeeded at source commit `e8cf87332fda45b94f386ac42cd2d5d9cdbcdc64`.
+  It ran source pins, Atto namespace checks, Rust reference tests, fmt and strict
+  Clippy, with actual nonzero executed steps. **Not** Atto performance evidence.
+- Existing approved private compiler snapshot was reused without editing the
+  `src/main` tree, POM or parser; carrier commit
+  `8f3bd5ead44d9d9ca636650fd646d43c54b5cd74` modified only byte-exact
+  AttoNATS-owned guest/JUnit files and a pinned workflow.
+- Real native Atto JUnit execution: [private carrier run
+  #43236453151](https://github.com/voxletra/voxletra-e2e/actions/runs/43236453151)
+  **SUCCESS**. The workflow verified official GraalVM CE 25.3.4.1 download
+  SHA256, exact compiler subtree, subject blob
+  `538a98c2ec79a4d859cd41ac6b85fde9f62e6869`, guest contract blob
+  `88bb9f1a578e8b5494df2fd9d459d54e13eb6cb4`, JUnit blob
+  `0049e662e127bbe2ee2fe10e8c1b3dc353da2173`, and one JUnit test
+  with zero failures/errors/skips and no detected interpreter fallback.
+  The positive contract was executed by `Context.eval` with guest-origin
+  `ATTO_SUBJECT_MATCH_EXECUTED_PASS` assertion.
+
+**Status:** exact native Atto subject-match correctness gate PASS;
+actual throughput/latency/allocations **NOT MEASURED**; no executable full
+NATS broker/actor routing or two-client end-to-end throughput claim.
