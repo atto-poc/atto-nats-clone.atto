@@ -40,6 +40,8 @@ jobs:
         run: bash ci/check-pretokenized-match-blobs.sh
       - name: Verify native LLVM scalar token-id guest source pin (source only)
         run: bash ci/check-native-llvm-token-id-blobs.sh
+      - name: Verify LLVM AOT stdout pipe and exact-commit admission (SOURCE-FREE ONLY)
+        run: bash ci/test-native-llvm-wrapper-control.sh
       - name: Validate authorized compiler gate without accessing compiler source
         run: |
           bash -n ci/run-local-native-nio-junit.sh
