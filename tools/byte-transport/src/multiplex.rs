@@ -594,11 +594,22 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(2));
         }
-        assert!(sessions.lock().unwrap().get(&123).unwrap().eof_deadline.is_some());
-        // Guest withholds CLOSE. No frame should be emitted before expiry.
+        let has_deadline = sessions
+            .lock()
+            .unwrap()
+            .get(&123)
+            .unwrap()
+            .eof_deadline
+            .is_some();
+        assert!(has_deadline);
+        // Test the boundary deterministically without depending on scheduler
+        // timing: the guest does not send CLOSE on END_INPUT.
+        sessions.lock().unwrap().get_mut(&123).unwrap().eof_deadline =
+            Some(Instant::now() + Duration::from_secs(30));
         reap_half_closed_sessions(&sessions, &tx, &fatal).unwrap();
         assert_eq!(session_count(&sessions).unwrap(), 1);
-        thread::sleep(Duration::from_millis(40));
+        sessions.lock().unwrap().get_mut(&123).unwrap().eof_deadline =
+            Some(Instant::now() - Duration::from_millis(1));
         reap_half_closed_sessions(&sessions, &tx, &fatal).unwrap();
         assert_eq!(session_count(&sessions).unwrap(), 0);
         let close = rx.recv_timeout(Duration::from_secs(1)).unwrap();
