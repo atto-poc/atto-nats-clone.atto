@@ -24,6 +24,16 @@ jobs:
           echo "EXACT_HEAD_TREE=$(git rev-parse HEAD^{tree})"
       - name: Verify Atto namespace directives
         run: bash ci/check-atto-namespaces.sh
+      - name: Verify exact Atto binary wire-bounds source blob
+        run: bash ci/check-wire-bounds-blob.sh
+      - name: Verify local-only compiler execution denies unauthorized invocation
+        run: |
+          bash -n ci/run-local-wire-bounds-junit.sh
+          if env ATTO_AUTHORIZED_LOCAL_COMPILER_EXECUTION=false bash ci/run-local-wire-bounds-junit.sh >/dev/null 2>&1; then
+            echo "UNAUTHORIZED_ATTO_WIRE_COMPILER_EXECUTION_ADMITTED" >&2
+            exit 1
+          fi
+          echo "LOCAL_ATTO_WIRE_COMPILER_EXECUTION_NOT_AUTHORIZED=EXPECTED_REJECTION"
       - uses: dtolnay/rust-toolchain@stable
       - name: Cargo formatting (Rust-only tools)
         run: |
