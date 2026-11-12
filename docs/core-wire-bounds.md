@@ -7,6 +7,10 @@ remains an independent test oracle, not the production implementation.
 
 ## Contract
 
+- `bounded_control_line_end`: return the first control-line CRLF offset,
+  `-1` for incomplete input, or `-2` for malformed/oversized lines.
+  Pipelined **binary** data after CRLF remains opaque, and a bare LF/CR
+  injection fails closed.
 - `valid_ascii_control_bytes`: before interpreting a client control header,
   reject empty, oversized (4 KiB), NUL, CR/LF, control or non-ASCII bytes.
   This is a deliberately narrow initial header profile; complete CONNECT JSON,
