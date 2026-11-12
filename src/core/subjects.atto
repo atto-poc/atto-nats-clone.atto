@@ -9,8 +9,8 @@ pub fnc valid_subject_token(String token): bool {
   if token == "" then
     return false;
   fi
-  if token.contains_literal(" ") or token.contains_literal("\t") or
-     token.contains_literal("\r") or token.contains_literal("\n") or
+  if token.contains_literal(" ") || token.contains_literal("\t") ||
+     token.contains_literal("\r") || token.contains_literal("\n") ||
      token.contains_literal("\u0000") then
     return false;
   fi
@@ -27,7 +27,7 @@ pub fnc valid_publish_subject(String subject): bool {
   fi
   for (let int i = 0; i < parts.size; i = i + 1) {
     val String token = parts.get(i);
-    if !valid_subject_token(token) or token.contains_literal("*") or
+    if !valid_subject_token(token) || token.contains_literal("*") ||
        token.contains_literal(">") then
       return false;
     fi
@@ -53,7 +53,7 @@ pub fnc valid_subscribe_pattern(String pattern): bool {
         return false;
       fi
     elif token != "*" then
-      if token.contains_literal("*") or token.contains_literal(">") then
+      if token.contains_literal("*") || token.contains_literal(">") then
         return false;
       fi
     fi
@@ -62,7 +62,7 @@ pub fnc valid_subscribe_pattern(String pattern): bool {
 }
 
 pub fnc subject_matches(String pattern, String subject): bool {
-  if !valid_subscribe_pattern(pattern) or !valid_publish_subject(subject) then
+  if !valid_subscribe_pattern(pattern) || !valid_publish_subject(subject) then
     return false;
   fi
   val pattern_parts = pattern.split_literal(".");
@@ -75,7 +75,7 @@ pub fnc subject_matches(String pattern, String subject): bool {
     if i >= subject_parts.size then
       return false;
     fi
-    if token != "*" and token != subject_parts.get(i) then
+    if token != "*" && token != subject_parts.get(i) then
       return false;
     fi
   }

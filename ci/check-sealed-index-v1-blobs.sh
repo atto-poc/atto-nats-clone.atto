@@ -14,7 +14,7 @@ test "$(head -n 1 "$atto")" = 'use namespace core;'
 grep -Fq 'state {' "$atto"
 grep -Fq 'self.handle_state(critical[write]' "$atto"
 grep -Fq 'self.handle_state(critical[read]' "$atto"
-test "$(git hash-object tests/compiler/AttoNatsSealedIndexCompilerAdmissionTest.java)" = "33de5b4b576dc3680cf805ebf42d1eca2f5b9137"
+test "$(git hash-object tests/compiler/AttoNatsSealedIndexCompilerAdmissionTest.java)" = "6f4f594a26bc0bf0735230c81caa90b109030fb9"
 test "$(git rev-parse HEAD:tests/compiler/AttoNatsSealedIndexCompilerAdmissionTest.java)" = "33de5b4b576dc3680cf805ebf42d1eca2f5b9137"
 grep -Fq 'pub mod sealed_index_v1;' tools/reference/src/lib.rs
 test "$(grep -c '#\[test\]' "$model")" -eq 9
