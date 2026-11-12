@@ -1,0 +1,147 @@
+use namespace guest;
+
+// Compiler-backed, one-client, byte-only Core NATS framing probe.
+// Recognizes exact PING CRLF and PUB <ASCII subject> <decimal length> CRLF
+// <opaque payload bytes> CRLF. Does not route, authenticate, accept CONNECT,
+// handle SUB/UNSUB/HPUB, or represent a deployable NATS server.
+// Hard caps: 1024 subject bytes, 1 MiB payload, 4096-byte async reads.
+// A malformed byte or oversized length fails closed; EOF discards partials.
+// Numeric parser states avoid per-byte UTF-8 conversion and unbounded buffers.
+pub async routine main(): void {
+  val listener = await network.listen_async("127.0.0.1", __PORT__);
+  val socket = await listener.accept_async();
+  val List<int> info = [73, 78, 70, 79, 32, 123, 34, 115, 101, 114, 118, 101, 114, 95, 105, 100, 34, 58, 34, 97, 116, 116, 111, 45, 110, 97, 116, 115, 45, 110, 97, 116, 105, 118, 101, 45, 110, 105, 111, 45, 112, 114, 111, 98, 101, 34, 44, 34, 118, 101, 114, 115, 105, 111, 110, 34, 58, 34, 48, 46, 48, 46, 48, 34, 44, 34, 109, 97, 120, 95, 112, 97, 121, 108, 111, 97, 100, 34, 58, 49, 48, 52, 56, 53, 55, 54, 125, 13, 10];
+  await socket.write_bytes_async(info);
+
+  // 0=P; 1=PI/P U; 2..5=PING; 10..12=PUB subject;
+  // 13..15=PUB length; 20=opaque body; 21..22=body CRLF.
+  let int state = 0;
+  let int subject_bytes = 0;
+  let int segment_bytes = 0;
+  let int payload_length = 0;
+  let int body_left = 0;
+  let int digits = 0;
+  let bool leading_zero = false;
+
+  loop {
+    val chunk = await socket.read_bytes_async(4096);
+    if chunk.size == 0; do
+      await socket.close_async();
+      await listener.close_async();
+      return;
+    fi
+    for (let int i = 0; i < chunk.size; i = i + 1) {
+      val int b = chunk[i];
+      let bool invalid = false;
+      if state == 0 then
+        if b == 80 then
+          state = 1;
+        else
+          invalid = true;
+        fi
+      elif state == 1 then
+        if b == 73 then
+          state = 2;
+        elif b == 85 then
+          state = 10;
+        else
+          invalid = true;
+        fi
+      elif state == 2 then
+        if b == 78 then state = 3; else invalid = true; fi
+      elif state == 3 then
+        if b == 71 then state = 4; else invalid = true; fi
+      elif state == 4 then
+        if b == 13 then state = 5; else invalid = true; fi
+      elif state == 5 then
+        if b == 10 then
+          state = 0;
+          // Each write takes its own loop-scoped buffer (unique ownership).
+          val List<int> pong = [80, 79, 78, 71, 13, 10];
+          await socket.write_bytes_async(pong);
+        else
+          invalid = true;
+        fi
+      elif state == 10 then
+        if b == 66 then state = 11; else invalid = true; fi
+      elif state == 11 then
+        if b == 32 then
+          state = 12;
+          subject_bytes = 0;
+          segment_bytes = 0;
+          payload_length = 0;
+          digits = 0;
+          leading_zero = false;
+        else
+          invalid = true;
+        fi
+      elif state == 12 then
+        if b == 32 then
+          if subject_bytes == 0 or segment_bytes == 0 then
+            invalid = true;
+          else
+            state = 13;
+          fi
+        elif b == 46 then
+          if segment_bytes == 0 then
+            invalid = true;
+          else
+            subject_bytes = subject_bytes + 1;
+            segment_bytes = 0;
+          fi
+        elif b >= 33 and b <= 126 and b != 42 and b != 62 then
+          subject_bytes = subject_bytes + 1;
+          segment_bytes = segment_bytes + 1;
+        else
+          invalid = true;
+        fi
+        if subject_bytes > 1024 then invalid = true; fi
+      elif state == 13 then
+        if b >= 48 and b <= 57 then
+          payload_length = b - 48;
+          digits = 1;
+          leading_zero = b == 48;
+          state = 14;
+        else
+          invalid = true;
+        fi
+      elif state == 14 then
+        if b >= 48 and b <= 57 then
+          if leading_zero or digits >= 7 then
+            invalid = true;
+          else
+            payload_length = payload_length * 10 + b - 48;
+            digits = digits + 1;
+            if payload_length > 1048576 then invalid = true; fi
+          fi
+        elif b == 13 then
+          state = 15;
+        else
+          invalid = true;
+        fi
+      elif state == 15 then
+        if b == 10 then
+          body_left = payload_length;
+          if body_left == 0 then state = 21; else state = 20; fi
+        else
+          invalid = true;
+        fi
+      elif state == 20 then
+        // Any byte (including 0x00/0xFF, CRLF and "PING") is body data.
+        body_left = body_left - 1;
+        if body_left == 0 then state = 21; fi
+      elif state == 21 then
+        if b == 13 then state = 22; else invalid = true; fi
+      elif state == 22 then
+        if b == 10 then state = 0; else invalid = true; fi
+      else
+        invalid = true;
+      fi
+      if invalid then
+        await socket.close_async();
+        await listener.close_async();
+        return;
+      fi
+    }
+  }
+}

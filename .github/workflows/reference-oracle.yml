@@ -26,6 +26,8 @@ jobs:
         run: bash ci/check-atto-namespaces.sh
       - name: Verify canonical native NIO guest blob pin
         run: bash ci/check-native-guest-blob.sh
+      - name: Verify canonical binary PUB guest and compiler-JUnit pins
+        run: bash ci/check-core-pub-framing-blobs.sh
       - name: Validate authorized compiler gate without accessing compiler source
         run: |
           bash -n ci/run-local-native-nio-junit.sh
