@@ -566,7 +566,9 @@ mod tests {
             }]
         );
 
-        let empty = Decoder::new().push(b"PUB orders.created 0\r\n\r\n").unwrap();
+        let empty = Decoder::new()
+            .push(b"PUB orders.created 0\r\n\r\n")
+            .unwrap();
         assert_eq!(empty.len(), 1);
         assert!(matches!(&empty[0], Frame::Publish { payload, .. } if payload.is_empty()));
 
@@ -596,7 +598,9 @@ mod tests {
         at_limit.extend_from_slice(b"\r\n");
         let frames = Decoder::new().push(&at_limit).unwrap();
         assert_eq!(frames.len(), 1);
-        assert!(matches!(&frames[0], Frame::Publish { payload, .. } if payload.len() == MAX_PAYLOAD));
+        assert!(
+            matches!(&frames[0], Frame::Publish { payload, .. } if payload.len() == MAX_PAYLOAD)
+        );
     }
 
     #[test]
