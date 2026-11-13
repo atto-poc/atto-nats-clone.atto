@@ -250,8 +250,7 @@ private:
         slot=find(t); if (!slot) return Status::Stale;
         if (poisoned_) return Status::Poisoned;
         if (slot->phase!=Phase::Running) return Status::NotRunning;
-        if (!same(t,ref.owner) || !slot->depth ||
-            ref.instance!=instance_) return Status::NoFrame;
+        if (!same(t,ref.owner) || !slot->depth) return Status::NoFrame;
         frame=&slot->frames[slot->depth-1];
         if (ref.depth!=slot->depth || ref.nonce!=frame->nonce) return Status::NoFrame;
         return Status::Ok;
