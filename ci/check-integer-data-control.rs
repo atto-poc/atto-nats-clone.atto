@@ -25,6 +25,20 @@ fn check_ingress(source: &str) -> Result<(), &'static str> {
     // Unrecognized lexical forms fail closed until the native Atto parser
     // and typed capability analysis replace this temporary source-only gate.
     let stripped = without_line_comments(source);
+    // Reject *every* alternate receive declaration, including a renamed mail
+    // parameter or whitespace variant that would evade the exact signature.
+    // This is conservative until the compiler supplies authenticated AST.
+    let receiver_count = stripped
+        .match_indices("receive")
+        .filter(|(offset, _)| {
+            *offset == 0
+                || !stripped.as_bytes()[offset - 1].is_ascii_alphanumeric()
+                    && stripped.as_bytes()[offset - 1] != b'_'
+        })
+        .count();
+    if receiver_count != 1 {
+        return Err("unexpected or duplicate DATA receiver");
+    }
     let mut matches = stripped.match_indices(INGRESS);
     let (start, _) = matches.next().ok_or("missing integer DATA ingress")?;
     if matches.next().is_some() {
@@ -53,7 +67,7 @@ fn check_ingress(source: &str) -> Result<(), &'static str> {
         .copied()
         .filter(|byte| !byte.is_ascii_whitespace())
         .collect();
-    if normalized != b"return;" {
+    if normalized.as_slice() != &b"return;"[..] {
         return Err("integer DATA ingress has executable control effects");
     }
     Ok(())
@@ -110,6 +124,8 @@ mod tests {
     fn malformed_or_ambiguous_declarations_fail_closed() {
         assert!(check_ingress("define actor A as end").is_err());
         assert!(check_ingress(&(source("return;") + &source("return;"))).is_err());
+        assert!(check_ingress(&(source("return;") + "\nreceive(ActorMail<int> other): void { self.stop(); }")).is_err());
+        assert!(check_ingress(&(source("return;") + "\nreceive (ActorMail<int> x): void { self.stop(); }")).is_err());
         assert!(check_ingress(&source("return; {")).is_err());
         assert!(check_ingress(&source("/* disguise */ return;")).is_err());
         assert!(check_ingress(&source("return; // comment\nself.stop();")).is_err());
