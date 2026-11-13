@@ -103,7 +103,7 @@ pub fnc valid_publish_subject(borrow Bytes name): bool {
     if c == 46 then
       if i == 0 || i == name.size() - 1 then return false; fi
       if name.byte_at(i - 1) == 46 then return false; fi
-    elseif !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) or
+    elseif !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) ||
              (c >= 97 && c <= 122) || c == 95 || c == 45) then
       return false;
     fi
@@ -274,7 +274,7 @@ pub async fnc reader_loop(
         if length < 0 then stopping = true; break; fi
         val int start = nl + 1;
         if start + length + 2 > pending.size() then break; fi
-        if pending.byte_at(start + length) != 13 or
+        if pending.byte_at(start + length) != 13 ||
            pending.byte_at(start + length + 1) != 10 then
           stopping = true;
           break;
@@ -283,7 +283,7 @@ pub async fnc reader_loop(
         await (nb writech events, (3, owner, 0, topic, data, outbox));
         consumed = start + length + 2;
       elseif matches_text(rt borrow verb, "CONNECT") then
-        if connected || line.size() < 10 or
+        if connected || line.size() < 10 ||
            line.byte_at(8) != 123 || line.byte_at(line.size() - 1) != 125 then
           stopping = true;
           break;
