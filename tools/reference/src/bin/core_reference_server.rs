@@ -78,7 +78,10 @@ impl Broker {
     }
     fn send(&mut self, client: u64, bytes: Vec<u8>) {
         let status = self.clients.get(&client).map(|c| c.output.try_send(bytes));
-        if matches!(status, Some(Err(TrySendError::Full(_) | TrySendError::Disconnected(_)))) {
+        if matches!(
+            status,
+            Some(Err(TrySendError::Full(_) | TrySendError::Disconnected(_)))
+        ) {
             // Slow or detached client must not accumulate an unbounded queue.
             self.remove_client(client);
         }
@@ -90,12 +93,17 @@ impl Broker {
         subject: &str,
         queue: Option<&str>,
     ) -> io::Result<()> {
-        let owned = self.by_client.get(&client).ok_or_else(|| invalid("unknown client"))?;
+        let owned = self
+            .by_client
+            .get(&client)
+            .ok_or_else(|| invalid("unknown client"))?;
         if owned.contains_key(&sid) || owned.len() >= MAX_SUBS_PER_CLIENT {
             return Err(invalid("duplicate SID or subscription budget"));
         }
         let global = self.next_sub;
-        let next = global.checked_add(1).ok_or_else(|| invalid("subscription ID overflow"))?;
+        let next = global
+            .checked_add(1)
+            .ok_or_else(|| invalid("subscription ID overflow"))?;
         self.router
             .subscribe(Subscription {
                 id: global,
@@ -104,7 +112,10 @@ impl Broker {
             })
             .map_err(|_| invalid("subscription rejected"))?;
         self.next_sub = next;
-        self.by_client.get_mut(&client).expect("active session").insert(sid, global);
+        self.by_client
+            .get_mut(&client)
+            .expect("active session")
+            .insert(sid, global);
         self.targets.insert(
             global,
             Target {
@@ -117,7 +128,12 @@ impl Broker {
         Ok(())
     }
     fn unsubscribe(&mut self, client: u64, sid: u64, maximum: Option<u64>) {
-        let Some(global) = self.by_client.get(&client).and_then(|m| m.get(&sid)).copied() else {
+        let Some(global) = self
+            .by_client
+            .get(&client)
+            .and_then(|m| m.get(&sid))
+            .copied()
+        else {
             return;
         };
         match maximum {
@@ -143,7 +159,9 @@ impl Broker {
             };
             let prefix = if headers.is_empty() {
                 match reply {
-                    Some(reply) => format!("MSG {subject} {} {reply} {}\r\n", target.sid, payload.len()),
+                    Some(reply) => {
+                        format!("MSG {subject} {} {reply} {}\r\n", target.sid, payload.len())
+                    }
                     None => format!("MSG {subject} {} {}\r\n", target.sid, payload.len()),
                 }
             } else {
@@ -198,8 +216,12 @@ fn writer(mut socket: TcpStream, receiver: Receiver<Vec<u8>>) {
     }
     let _ = socket.shutdown(Shutdown::Both);
 }
-fn handle_control(broker: &Arc<Mutex<Broker>>, client: u64, raw: &[u8], connected: &mut bool)
-    -> io::Result<()> {
+fn handle_control(
+    broker: &Arc<Mutex<Broker>>,
+    client: u64,
+    raw: &[u8],
+    connected: &mut bool,
+) -> io::Result<()> {
     let line = std::str::from_utf8(raw).map_err(|_| invalid("invalid control UTF-8"))?;
     let fields: Vec<&str> = line.split_ascii_whitespace().collect();
     match fields.first().copied() {
@@ -209,7 +231,9 @@ fn handle_control(broker: &Arc<Mutex<Broker>>, client: u64, raw: &[u8], connecte
             }
             *connected = true;
         }
-        Some("PING") => broker.lock().map_err(|_| invalid("poisoned broker"))?
+        Some("PING") => broker
+            .lock()
+            .map_err(|_| invalid("poisoned broker"))?
             .send(client, b"PONG\r\n".to_vec()),
         Some("PONG") => {}
         Some("SUB") if *connected => {
@@ -219,15 +243,20 @@ fn handle_control(broker: &Arc<Mutex<Broker>>, client: u64, raw: &[u8], connecte
                 _ => return Err(invalid("invalid SUB")),
             };
             let sid = sid.parse().map_err(|_| invalid("invalid SID"))?;
-            broker.lock().map_err(|_| invalid("poisoned broker"))?
+            broker
+                .lock()
+                .map_err(|_| invalid("poisoned broker"))?
                 .subscribe(client, sid, subject, queue)?;
         }
         Some("UNSUB") if *connected => {
             let sid: u64 = fields[1].parse().map_err(|_| invalid("invalid SID"))?;
-            let maximum = fields.get(2)
+            let maximum = fields
+                .get(2)
                 .map(|s| s.parse::<u64>().map_err(|_| invalid("invalid max")))
                 .transpose()?;
-            broker.lock().map_err(|_| invalid("poisoned broker"))?
+            broker
+                .lock()
+                .map_err(|_| invalid("poisoned broker"))?
                 .unsubscribe(client, sid, maximum);
         }
         _ => return Err(invalid("unrecognized or unauthenticated client command")),
@@ -258,14 +287,25 @@ fn serve_client(mut socket: TcpStream, broker: Arc<Mutex<Broker>>) -> io::Result
             if received == 0 {
                 break;
             }
-            for frame in decoder.push(&chunk[..received]).map_err(|_| invalid("NATS decode failed"))? {
+            for frame in decoder
+                .push(&chunk[..received])
+                .map_err(|_| invalid("NATS decode failed"))?
+            {
                 match frame {
                     Frame::Control(line) => handle_control(&broker, id, &line, &mut connected)?,
-                    Frame::Publish { subject, reply, headers, payload } => {
-                        if !connected || headers.len() > MAX_HEADERS || payload.len() > MAX_PAYLOAD {
+                    Frame::Publish {
+                        subject,
+                        reply,
+                        headers,
+                        payload,
+                    } => {
+                        if !connected || headers.len() > MAX_HEADERS || payload.len() > MAX_PAYLOAD
+                        {
                             return Err(invalid("publish not authorized or oversized"));
                         }
-                        broker.lock().map_err(|_| invalid("poisoned broker"))?
+                        broker
+                            .lock()
+                            .map_err(|_| invalid("poisoned broker"))?
                             .publish(&subject, reply.as_deref(), &headers, &payload);
                     }
                 }
@@ -273,20 +313,29 @@ fn serve_client(mut socket: TcpStream, broker: Arc<Mutex<Broker>>) -> io::Result
         }
         Ok(())
     })();
-    broker.lock().map_err(|_| invalid("poisoned broker"))?.remove_client(id);
+    broker
+        .lock()
+        .map_err(|_| invalid("poisoned broker"))?
+        .remove_client(id);
     let _ = writer.join();
     answer
 }
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.len() != 2 {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput,
-            "usage: core_reference_server 127.0.0.1:PORT"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "usage: core_reference_server 127.0.0.1:PORT",
+        ));
     }
-    let address: SocketAddr = args[1].parse()
+    let address: SocketAddr = args[1]
+        .parse()
         .map_err(|_| invalid("numeric bind address required"))?;
     if !address.ip().is_loopback() {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "loopback only"));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "loopback only",
+        ));
     }
     let listener = TcpListener::bind(address)?;
     println!("NATS_RUST_REFERENCE={}", listener.local_addr()?);
