@@ -16,13 +16,13 @@ The full project — application `.atto` source, Rust-only independent test orac
 - A stream has one authoritative sequence order. Shards/partitions are separate streams with explicit mapping.
 - Never acknowledge a replicated append without quorum. Reject stale terms and generations.
 - Host adapters carry bytes and capabilities only; protocol and broker semantics belong in `.atto`.
-- No Python. Rust-only reference tooling.
+- No Python. Independent Rust and Java reference tooling is isolated from native Atto broker code.
 - Source-only tests are NOT evidence of compiler, guest, AOT or clustered runtime behavior.
 
 ## Repository map
 
 `src/` — AttoLang actor-oriented implementation foundation and interfaces.
-`tools/reference/` — independent Rust parser, subject, WAL and partition **test oracle**, not a broker server.
+`tools/reference/` — independent Rust parser, subject, WAL, routing model **and a new standalone Core NATS TCP reference server** (`core_reference_server`); neither is an Atto guest.
 `tools/byte-transport/` — one-process, multi-session **opaque** TCP/stdio host adapter, no NATS logic.
 `tools/tcp-interop/` — Rust wire acceptance clients (single and two-client modes).
 `tools/guest-gate/` — executable guest admission and SHA-256 receipt checker.
@@ -30,6 +30,16 @@ The full project — application `.atto` source, Rust-only independent test orac
 `docs/` — protocol boundaries, architecture, durability, roadmap and exact-head evidence criteria.
 `deploy/` — example single-node and 3-node configuration (not publicly deployable by default).
 `.github/workflows/` — runnable Rust-only checks and separately gated guest checks.
+
+## Independent reference baselines (NOT native Atto)
+
+```sh
+cargo test --manifest-path tools/reference/Cargo.toml --locked --all-targets
+cargo run --release --manifest-path tools/reference/Cargo.toml --bin core_reference_server -- 127.0.0.1:4222
+bash ci/reference-router-benchmark.sh 5000
+```
+
+The Rust Core TCP reference is loopback-only, volatile and unauthenticated, with bounded admission and queues. Java currently implements only the independent routing model, not a TCP broker. The real two-client Rust integration tests run against the Rust reference executable and do **not** prove actual Atto guest behavior. The Java-versus-Rust routing workload is model-only, not network throughput.
 
 ## Working sequence
 
