@@ -71,7 +71,7 @@ impl Client {
         let words: Vec<&str> = line.split_whitespace().collect();
         assert_eq!(words.first().copied(), Some("MSG"), "{line}");
         assert_eq!(words.get(1).copied(), Some("events.created"));
-        assert_eq!(words.get(2).copied(), Some(sid.to_string().as_str()));
+        assert_eq!(words.get(2).unwrap().parse::<u64>(), Ok(sid));
         let size: usize = words.last().unwrap().parse().unwrap();
         assert_eq!(size, payload.len());
         let mut bytes = vec![0; size + 2];
