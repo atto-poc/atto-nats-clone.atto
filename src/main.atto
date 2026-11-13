@@ -43,7 +43,6 @@ define actor BrokerSupervisor as
 end
 
 pub fnc main(): int {
-  val broker = spawn BrokerSupervisor();
   // There is no compiler-verified native TCP listener or routed broker yet.
   // Do not synthesize an accepted connection or return success to a supervisor.
   // The actor above is a source contract only, not a running NATS server.
