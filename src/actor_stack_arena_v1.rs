@@ -204,7 +204,11 @@ impl ActorStackArena {
         }
         // A duplicate arena with the same actor and generation must not
         // accept another instance's handle even when slot/offset matches.
-        if !self.frames.iter().any(|frame| frame.handle.serial == handle.serial) {
+        if !self
+            .frames
+            .iter()
+            .any(|frame| frame.handle.serial == handle.serial)
+        {
             return Err(StackError::UnknownFrame);
         }
         let end = handle
