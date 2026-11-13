@@ -1,0 +1,50 @@
+name: LLVM actor frame instance (source-blob-pinned host C++)
+on:
+  push:
+    branches:
+      - 'ci-mirror/llvm-actor-instance-pr1753-*'
+permissions:
+  contents: read
+jobs:
+  native-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact private carrier commit without persisted token
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify exact audited LLVM source blobs (host-only subset)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(git hash-object src/main/cpp/oreslang/runtime/ActorExecutionLedger.hpp)" = "9fde47fefe699c259606f38920572fad13205d45"
+          test "$(git hash-object src/main/cpp/oreslang/runtime/ActorInvocationFrames.hpp)" = "296dbe089cf6e9d53857b00b5694d94ca0cf6891"
+          test "$(git hash-object tests/native_actor_invocation_frames_test.cpp)" = "9be5672a809df8db40b2399174c5122d8003b247"
+          echo "source_llvm_pr_head=6262a446c9f004fe82049ff166988bfbff245bde"
+          echo "HOST_CPP_FRAME_MODEL_ONLY=1"
+          echo "ATTO_COMPILER_GUEST_EXECUTION=NOT_VERIFIED"
+      - name: Clang C++17 O0 ASan UBSan runtime model
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang++ -std=c++17 -O0 -g -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc/main/cpp tests/native_actor_invocation_frames_test.cpp -o /tmp/actor-frames-clang-o0
+          ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/actor-frames-clang-o0
+      - name: Clang C++17 O2 ASan UBSan runtime model
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang++ -std=c++17 -O2 -g -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc/main/cpp tests/native_actor_invocation_frames_test.cpp -o /tmp/actor-frames-clang-o2
+          ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/actor-frames-clang-o2
+      - name: GCC C++17 O0 and O2 runtime model
+        shell: bash
+        run: |
+          set -euo pipefail
+          for opt in 0 2; do
+            g++ -std=c++17 "-O$opt" -g -Wall -Wextra -Wpedantic -Werror -Isrc/main/cpp tests/native_actor_invocation_frames_test.cpp -o "/tmp/actor-frames-gcc-o$opt"
+            "/tmp/actor-frames-gcc-o$opt"
+          done
