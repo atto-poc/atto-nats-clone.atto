@@ -354,7 +354,7 @@ fn main() -> io::Result<()> {
         // Reserve capacity BEFORE allocating any connection worker.
         // Failing INFO writes and all later exits release this RAII permit.
         if active
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < MAX_CLIENTS).then_some(n + 1)
             })
             .is_err()
