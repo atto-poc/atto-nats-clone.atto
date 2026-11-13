@@ -19,7 +19,9 @@ impl Running {
             .expect("launch independent Rust reference");
         let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
         let mut first = String::new();
-        stdout.read_line(&mut first).expect("read reference readiness");
+        stdout
+            .read_line(&mut first)
+            .expect("read reference readiness");
         let address = first
             .trim()
             .strip_prefix("NATS_RUST_REFERENCE=")
@@ -42,8 +44,12 @@ struct Client {
 impl Client {
     fn connect(addr: SocketAddr) -> Self {
         let writer = TcpStream::connect(addr).expect("connect reference");
-        writer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        writer.set_write_timeout(Some(Duration::from_secs(3))).unwrap();
+        writer
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        writer
+            .set_write_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
         let reader = BufReader::new(writer.try_clone().unwrap());
         let mut client = Self { writer, reader };
         let info = client.line();
@@ -57,7 +63,9 @@ impl Client {
     }
     fn line(&mut self) -> String {
         let mut bytes = Vec::new();
-        self.reader.read_until(b'\n', &mut bytes).expect("read NATS line");
+        self.reader
+            .read_until(b'\n', &mut bytes)
+            .expect("read NATS line");
         assert!(bytes.ends_with(b"\r\n"), "expected CRLF");
         bytes.truncate(bytes.len() - 2);
         String::from_utf8(bytes).expect("UTF-8 command header")
@@ -125,7 +133,11 @@ fn malformed_connections_are_independent_and_publish_has_size_ceiling() {
         let mut bad = Client::connect(server.address);
         bad.send(b"UNRECOGNIZED 12\r\n");
         let mut byte = [0];
-        assert_eq!(bad.reader.read(&mut byte).unwrap(), 0, "unknown command must close");
+        assert_eq!(
+            bad.reader.read(&mut byte).unwrap(),
+            0,
+            "unknown command must close"
+        );
     }
     good.barrier();
     {
@@ -134,7 +146,11 @@ fn malformed_connections_are_independent_and_publish_has_size_ceiling() {
         oversized.send(&vec![0; 65_537]);
         oversized.send(b"\r\n");
         let mut byte = [0];
-        assert_eq!(oversized.reader.read(&mut byte).unwrap(), 0, "oversized body closes");
+        assert_eq!(
+            oversized.reader.read(&mut byte).unwrap(),
+            0,
+            "oversized body closes"
+        );
     }
     good.barrier();
 }
