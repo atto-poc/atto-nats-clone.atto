@@ -31,9 +31,13 @@ fn check_ingress(source: &str) -> Result<(), &'static str> {
     let receiver_count = stripped
         .match_indices("receive")
         .filter(|(offset, _)| {
-            *offset == 0
-                || !stripped.as_bytes()[offset - 1].is_ascii_alphanumeric()
-                    && stripped.as_bytes()[offset - 1] != b'_'
+            let pos = *offset;
+            if pos == 0 {
+                true
+            } else {
+                let previous = stripped.as_bytes()[pos - 1];
+                !previous.is_ascii_alphanumeric() && previous != b'_'
+            }
         })
         .count();
     if receiver_count != 1 {
