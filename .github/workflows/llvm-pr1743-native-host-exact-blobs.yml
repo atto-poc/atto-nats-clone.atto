@@ -1,0 +1,50 @@
+name: LLVM PR1743 exact-blob native actor i64 loan canary (host-only)
+on:
+  push:
+    branches:
+      - 'ci-mirror/llvm-actor-i64-pr1743-20261113'
+permissions:
+  contents: read
+jobs:
+  llvm-host-actor-loans:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout immutable test-repository source mirror
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Authenticate source PR exact blobs in local mirror
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "atto-poc/atto-nats-clone.atto"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse HEAD:src/main/cpp/oreslang/runtime/ActorOwnedI64Heap.c)" = "36bd9acb4a7db4648b7a90143822bbfa8d66c6db"
+          test "$(git hash-object -- 'src/main/cpp/oreslang/runtime/ActorOwnedI64Heap.c')" = "36bd9acb4a7db4648b7a90143822bbfa8d66c6db"
+          test "$(git rev-parse HEAD:src/main/cpp/oreslang/runtime/ActorOwnedI64Heap.h)" = "6e17052cccbeb985654e8719e8a4a4ead446933b"
+          test "$(git hash-object -- 'src/main/cpp/oreslang/runtime/ActorOwnedI64Heap.h')" = "6e17052cccbeb985654e8719e8a4a4ead446933b"
+          test "$(git rev-parse HEAD:tests/actor_owned_i64_exclusive_loan.c)" = "00c2a3d5de2d93abfaabd4246193b22ca12ceba8"
+          test "$(git hash-object -- 'tests/actor_owned_i64_exclusive_loan.c')" = "00c2a3d5de2d93abfaabd4246193b22ca12ceba8"
+          test "$(git rev-parse HEAD:scripts/test-actor-i64-exclusive-loan-host.sh)" = "5306fbc2f370f06992a6fee0dc7b89f8c842360e"
+          test "$(git hash-object -- 'scripts/test-actor-i64-exclusive-loan-host.sh')" = "5306fbc2f370f06992a6fee0dc7b89f8c842360e"
+          echo "SOURCE_REPO=ores-truffle-oreslang/oreslang-source.llvm"
+          echo "SOURCE_PR=1743"
+          echo "SOURCE_HEAD=05a83629e7adc08fa564d5ff76b40804636082c4"
+          echo "SOURCE_FULL_TREE=3cb891b865f90dc5c8aed9bbe290a3ec42d6c2a2"
+          echo "MIRROR_SCOPE=FOUR_EXACT_SOURCE_BLOBS_NOT_FULL_GIT_TREE"
+          echo "COMPILER_GUEST_PARITY=NOT_VERIFIED"
+      - name: Execute real native C reader-writer loan regressions under GCC and Clang
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/test-actor-i64-exclusive-loan-host.sh
+      - name: Assert no guest-certification from host-only canary
+        shell: bash
+        run: |
+          echo "HOST_NATIVE_ONLY=PASS"
+          echo "LLVM_ATTO_GUEST=NOT_EXECUTED"
+          echo "DOTNET_NATIVEAOT_GUEST=NOT_EXECUTED"
