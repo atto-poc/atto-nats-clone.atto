@@ -1,0 +1,362 @@
+use namespace nats_native;
+
+// Experimental native AttoLang Core NATS TCP vertical slice. NOT JetStream.
+// No Java/Rust NATS router or host protocol interpreter is used here.
+// Networking is the upstream async NioConnection split-half API; one Atto
+// router task exclusively owns all subscription records. Sessions pass
+// commands through one bounded Channel and have independent read/write tasks.
+//
+// Implemented subset: CONNECT (framing only), PING/PONG, SUB (direct and
+// single-token * wildcard), PUB (no reply subject), UNSUB, MSG delivery.
+// Loopback only; 16 lifetime connections, 256 subscriptions, 64 KiB payload,
+// 4 KiB control lines, 128 KiB unparsed input, 32 buffered replies/client.
+// NOT YET: full CONNECT JSON validation, ACL/TLS, queue groups, headers,
+// request/reply, auto-unsubscribe, persistence, fairness under slow clients.
+// This file is NOT proof of compiler, native guest or protocol execution.
+
+// Helpers only use already implemented Bytes, List, task, and Channel surfaces.
+pub fnc bytes_equal(borrow Bytes left, borrow Bytes right): bool {
+  if left.size() != right.size() then return false; fi
+  let int i = 0;
+  loop {
+    if i == left.size() then return true; fi
+    if left.byte_at(i) != right.byte_at(i) then return false; fi
+    i = i + 1;
+  }
+}
+
+pub fnc matches_text(borrow Bytes candidate, string text): bool {
+  val want = Bytes.from_string(text);
+  return bytes_equal(rt borrow candidate, rt borrow want);
+}
+
+// Deliberately capped nonnegative ASCII integer, never wraps on input.
+pub fnc parse_number(borrow Bytes word, int max_value): int {
+  if word.size() == 0 || word.size() > 9 then return -1; fi
+  let int result = 0;
+  let int i = 0;
+  loop {
+    if i == word.size() then return result; fi
+    val int byte = word.byte_at(i);
+    if byte < 48 || byte > 57 then return -1; fi
+    val int digit = byte - 48;
+    if result > max_value then return -1; fi
+    result = result * 10 + digit;
+    if result > max_value then return -1; fi
+    i = i + 1;
+  }
+}
+
+// Does not depend on integer division or host-side formatting.
+pub fnc decimal(int positive): Bytes {
+  if positive == 0 then return Bytes.from_list([48]); fi
+  let int remaining = positive;
+  let bool started = false;
+  let mut List<int> digits = [];
+  val powers = [1000000000, 100000000, 10000000, 1000000,
+                100000, 10000, 1000, 100, 10, 1];
+  let int i = 0;
+  loop {
+    if i == powers.size then break; fi
+    val int power = powers.get(i);
+    let int digit = 0;
+    loop {
+      if remaining < power then break; fi
+      remaining = remaining - power;
+      digit = digit + 1;
+    }
+    if digit > 0 || started || power == 1 then
+      digits.add(48 + digit);
+      started = true;
+    fi
+    i = i + 1;
+  }
+  return Bytes.from_list(digits);
+}
+
+// NATS header tokenization is ASCII-space only. CONNECT JSON is never parsed
+// by this routine; CONNECT is explicitly a separate limited framing case.
+pub fnc words(borrow Bytes line): List[Bytes] {
+  let mut List<Bytes> result = [];
+  let int start = 0;
+  let int i = 0;
+  loop {
+    if i == line.size() then
+      if start < i then result.add(line.slice(start, i)); fi
+      return result;
+    fi
+    if line.byte_at(i) == 32 then
+      if start < i then result.add(line.slice(start, i)); fi
+      start = i + 1;
+    fi
+    i = i + 1;
+  }
+}
+
+// Minimal strict Core-NATS publishing subject. No wildcards in publication.
+pub fnc valid_publish_subject(borrow Bytes name): bool {
+  if name.size() == 0 || name.size() > 255 then return false; fi
+  let int i = 0;
+  loop {
+    if i == name.size() then return true; fi
+    val int c = name.byte_at(i);
+    if c == 46 then
+      if i == 0 || i == name.size() - 1 then return false; fi
+      if name.byte_at(i - 1) == 46 then return false; fi
+    elseif !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) ||
+             (c >= 97 && c <= 122) || c == 95 || c == 45) then
+      return false;
+    fi
+    i = i + 1;
+  }
+}
+
+pub fnc valid_subscribe_pattern(borrow Bytes name): bool {
+  if name.size() == 0 || name.size() > 255 then return false; fi
+  let int start = 0;
+  loop {
+    if start >= name.size() then return false; fi
+    val int dot = name.index_of(46, start);
+    let int segment_end = name.size();
+    if dot >= 0 then segment_end = dot; fi
+    if segment_end == start then return false; fi
+    val segment = name.slice(start, segment_end);
+    if matches_text(rt borrow segment, ">") then
+      return dot == -1;
+    fi
+    if !matches_text(rt borrow segment, "*") then
+      if !valid_publish_subject(rt borrow segment) then return false; fi
+    fi
+    if dot == -1 then return true; fi
+    start = dot + 1;
+  }
+}
+
+pub fnc subject_matches(borrow Bytes pattern, borrow Bytes subject): bool {
+  let int p = 0;
+  let int s = 0;
+  loop {
+    if p >= pattern.size() || s >= subject.size() then
+      return p == pattern.size() && s == subject.size();
+    fi
+    val int pe = pattern.index_of(46, p);
+    val int se = subject.index_of(46, s);
+    let int pend = pattern.size();
+    let int subject_end = subject.size();
+    if pe >= 0 then pend = pe; fi
+    if se >= 0 then subject_end = se; fi
+    val part = pattern.slice(p, pend);
+    val token = subject.slice(s, subject_end);
+    if matches_text(rt borrow part, ">") then return true; fi
+    if !matches_text(rt borrow part, "*") then
+      if !bytes_equal(rt borrow part, rt borrow token) then return false; fi
+    fi
+    if pe == -1 || se == -1 then return pe == -1 && se == -1; fi
+    p = pe + 1;
+    s = se + 1;
+  }
+}
+
+pub fnc message(Bytes subject, int sid, Bytes payload): Bytes {
+  val header = Bytes.from_string("MSG ").concat(subject)
+      .concat(Bytes.from_string(" ")).concat(decimal(sid))
+      .concat(Bytes.from_string(" ")).concat(decimal(payload.size()))
+      .concat(Bytes.from_string("\r\n"));
+  return header.concat(payload).concat(Bytes.from_string("\r\n"));
+}
+
+// Events: (op, client, sid, subject, payload, session_outbox).
+// op 1=SUB, 2=UNSUB, 3=PUB, 4=PING, 5=DISCONNECT.
+// Only this task owns the mutable routing table. FIFO event admission gives
+// SUB -> PING -> PONG and UNSUB -> PING -> PONG meaningful barriers.
+pub async fnc router_loop(
+    Channel<Tuple[int, int, int, Bytes, Bytes, Channel<Bytes>]> events): void {
+  let mut List<Tuple[int, int, Bytes, Channel<Bytes>]> subscriptions = [];
+  loop {
+    [const op, const owner, const sid, const subject, const payload, const outbox] =
+        await (nb readch events);
+    if op == 1 then
+      let bool duplicate = false;
+      let int i = 0;
+      loop {
+        if i == subscriptions.size then break; fi
+        [const client_id, const old_sid, const old_pattern, const sink] = subscriptions.get(i);
+        if client_id == owner && old_sid == sid then duplicate = true; fi
+        i = i + 1;
+      }
+      if duplicate then
+        await (nb writech outbox, Bytes.from_string("-ERR duplicate subscription\r\n"));
+      elseif subscriptions.size >= 256 then
+        await (nb writech outbox, Bytes.from_string("-ERR subscription limit\r\n"));
+      else
+        subscriptions.add((owner, sid, subject, outbox));
+      fi
+    elseif op == 2 || op == 5 then
+      let mut List<Tuple[int, int, Bytes, Channel<Bytes>]> retained = [];
+      let int i = 0;
+      loop {
+        if i == subscriptions.size then break; fi
+        [const client_id, const old_sid, const pattern, const sink] = subscriptions.get(i);
+        if client_id != owner || (op == 2 && old_sid != sid) then
+          retained.add((client_id, old_sid, pattern, sink));
+        fi
+        i = i + 1;
+      }
+      subscriptions = retained;
+    elseif op == 3 then
+      let int i = 0;
+      loop {
+        if i == subscriptions.size then break; fi
+        [const client_id, const dest_sid, const pattern, const sink] = subscriptions.get(i);
+        if subject_matches(rt borrow pattern, rt borrow subject) then
+          await (nb writech sink, message(subject.copy(), dest_sid, payload.copy()));
+        fi
+        i = i + 1;
+      }
+    elseif op == 4 then
+      await (nb writech outbox, Bytes.from_string("PONG\r\n"));
+    fi
+  }
+}
+
+// This writer owns the only NioWriter. It can push MSG while the independent
+// NioReader is suspended. Empty Bytes is a private CLOSE sentinel, never a
+// protocol frame. No host-side NATS routing occurs.
+pub async fnc writer_loop(NioWriter output, Channel<Bytes> outbox): void {
+  await output.write_owned_bytes_async(
+      Bytes.from_string("INFO {\"server_id\":\"atto-native-core\",\"version\":\"0.1\","
+          + "\"proto\":1,\"max_payload\":65536}\r\n"));
+  loop {
+    val data = await (nb readch outbox);
+    if data.size() == 0 then
+      await output.close_async();
+      return;
+    fi
+    await output.write_owned_bytes_async(data);
+  }
+}
+
+pub async fnc reader_loop(
+    NioReader input, int owner, Channel<Bytes> outbox,
+    Channel<Tuple[int, int, int, Bytes, Bytes, Channel<Bytes>]> events): void {
+  let pending = Bytes.empty();
+  let bool connected = false;
+  let bool stopping = false;
+  loop {
+    val chunk = await input.read_owned_bytes_async(8192);
+    if chunk.size() == 0 then break; fi
+    pending = pending.concat(chunk);
+    if pending.size() > 131072 then
+      await (nb writech outbox, Bytes.from_string("-ERR input limit\r\n"));
+      break;
+    fi
+    let int consumed = 0;
+    loop {
+      val int nl = pending.index_of(10, consumed);
+      if nl == -1 then
+        if pending.size() - consumed > 4096 then stopping = true; fi
+        break;
+      fi
+      if nl <= consumed || pending.byte_at(nl - 1) != 13 || nl - consumed > 4096 then
+        stopping = true;
+        break;
+      fi
+      val line = pending.slice(consumed, nl - 1);
+      val parts = words(rt borrow line);
+      if parts.size == 0 then stopping = true; break; fi
+      val verb = parts.get(0).copy();
+      if matches_text(rt borrow verb, "PUB") then
+        if !connected || parts.size != 3 then stopping = true; break; fi
+        val topic = parts.get(1).copy();
+        val count_word = parts.get(2).copy();
+        if !valid_publish_subject(rt borrow topic) then stopping = true; break; fi
+        val int length = parse_number(rt borrow count_word, 65536);
+        if length < 0 then stopping = true; break; fi
+        val int start = nl + 1;
+        if start + length + 2 > pending.size() then break; fi
+        if pending.byte_at(start + length) != 13 ||
+           pending.byte_at(start + length + 1) != 10 then
+          stopping = true;
+          break;
+        fi
+        val data = pending.slice(start, start + length);
+        await (nb writech events, (3, owner, 0, topic, data, outbox));
+        consumed = start + length + 2;
+      elseif matches_text(rt borrow verb, "CONNECT") then
+        if connected || line.size() < 10 ||
+           line.byte_at(8) != 123 || line.byte_at(line.size() - 1) != 125 then
+          stopping = true;
+          break;
+        fi
+        connected = true;
+        consumed = nl + 1;
+      elseif matches_text(rt borrow verb, "PING") then
+        if parts.size != 1 then stopping = true; break; fi
+        await (nb writech events, (4, owner, 0, Bytes.empty(), Bytes.empty(), outbox));
+        consumed = nl + 1;
+      elseif matches_text(rt borrow verb, "PONG") then
+        if parts.size != 1 then stopping = true; break; fi
+        consumed = nl + 1;
+      elseif matches_text(rt borrow verb, "SUB") then
+        if !connected || parts.size != 3 then stopping = true; break; fi
+        val topic = parts.get(1).copy();
+        val number = parts.get(2).copy();
+        val int sid = parse_number(rt borrow number, 100000000);
+        if sid <= 0 || !valid_subscribe_pattern(rt borrow topic) then
+          stopping = true;
+          break;
+        fi
+        await (nb writech events, (1, owner, sid, topic, Bytes.empty(), outbox));
+        consumed = nl + 1;
+      elseif matches_text(rt borrow verb, "UNSUB") then
+        if !connected || parts.size != 2 then stopping = true; break; fi
+        val number = parts.get(1).copy();
+        val int sid = parse_number(rt borrow number, 100000000);
+        if sid <= 0 then stopping = true; break; fi
+        await (nb writech events, (2, owner, sid, Bytes.empty(), Bytes.empty(), outbox));
+        consumed = nl + 1;
+      else
+        stopping = true;
+        break;
+      fi
+    }
+    if stopping then
+      await (nb writech outbox, Bytes.from_string("-ERR protocol error\r\n"));
+      break;
+    fi
+    pending = pending.slice(consumed, pending.size());
+  }
+  // Remove every subscription before terminating this client's write-half.
+  await (nb writech events, (5, owner, 0, Bytes.empty(), Bytes.empty(), outbox));
+  await input.close_async();
+  await (nb writech outbox, Bytes.empty());
+  return;
+}
+
+pub async routine main(): void {
+  val listener = await network.listen_async("127.0.0.1", 4222);
+  val Channel<Tuple[int, int, int, Bytes, Bytes, Channel<Bytes>]> events =
+      Channel.new<Tuple[int, int, int, Bytes, Bytes, Channel<Bytes>]>(1024);
+  stdio.println("ATTO_NATIVE_NATS_EXPERIMENTAL=127.0.0.1:4222");
+  task scope {
+    let Future<void> routing = task { await router_loop(events); return; };
+    let int next_client = 1;
+    loop {
+      val socket = await listener.accept_async();
+      // Lifetime connection cap: never create unbounded tasks or queues.
+      if next_client > 16 then
+        await socket.close_async();
+      else
+        [const input, const output] = socket.split();
+        val Channel<Bytes> outbox = Channel.new<Bytes>(32);
+        let int id = next_client;
+        next_client = next_client + 1;
+        let Future<void> writer =
+            task { await writer_loop(output, outbox); return; };
+        let Future<void> reader =
+            task { await reader_loop(input, id, outbox, events); return; };
+      fi
+    }
+  }
+  return;
+}
