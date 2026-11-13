@@ -117,10 +117,10 @@ pub fnc valid_subscribe_pattern(borrow Bytes name): bool {
   loop {
     if start >= name.size() then return false; fi
     val int dot = name.index_of(46, start);
-    let int stop = name.size();
-    if dot >= 0 then stop = dot; fi
-    if stop == start then return false; fi
-    val segment = name.slice(start, stop);
+    let int segment_end = name.size();
+    if dot >= 0 then segment_end = dot; fi
+    if segment_end == start then return false; fi
+    val segment = name.slice(start, segment_end);
     if matches_text(rt borrow segment, ">") then
       return dot == -1;
     fi
@@ -142,11 +142,11 @@ pub fnc subject_matches(borrow Bytes pattern, borrow Bytes subject): bool {
     val int pe = pattern.index_of(46, p);
     val int se = subject.index_of(46, s);
     let int pend = pattern.size();
-    let int send = subject.size();
+    let int subject_end = subject.size();
     if pe >= 0 then pend = pe; fi
-    if se >= 0 then send = se; fi
+    if se >= 0 then subject_end = se; fi
     val part = pattern.slice(p, pend);
-    val token = subject.slice(s, send);
+    val token = subject.slice(s, subject_end);
     if matches_text(rt borrow part, ">") then return true; fi
     if !matches_text(rt borrow part, "*") then
       if !bytes_equal(rt borrow part, rt borrow token) then return false; fi
