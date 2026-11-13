@@ -251,7 +251,7 @@ impl RouterModel {
             if !self
                 .subscriptions
                 .values()
-                .any(|sub| sub.queue.as_deref() == Some(&group))
+                .any(|sub| sub.queue.as_deref() == Some(group.as_str()))
             {
                 self.group_cursors.remove(&group);
             }
