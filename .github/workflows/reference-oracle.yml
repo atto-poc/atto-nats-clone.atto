@@ -24,8 +24,14 @@ jobs:
           echo "EXACT_HEAD_TREE=$(git rev-parse HEAD^{tree})"
       - name: Verify Atto namespace directives
         run: bash ci/check-atto-namespaces.sh
-      - name: Enforce integer DATA cannot exercise CONTROL (source-only negative guard)
-        run: python3 ci/check-integer-data-control.py
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Enforce integer DATA cannot exercise CONTROL (Rust source-only negative guard)
+        run: |
+          rustfmt --edition 2021 --check ci/check-integer-data-control.rs
+          rustc --edition 2021 -D warnings --test ci/check-integer-data-control.rs -o "$RUNNER_TEMP/nats-integer-data-guard-tests"
+          "$RUNNER_TEMP/nats-integer-data-guard-tests"
+          rustc --edition 2021 -D warnings ci/check-integer-data-control.rs -o "$RUNNER_TEMP/nats-integer-data-guard"
+          "$RUNNER_TEMP/nats-integer-data-guard"
       - name: Validate three-backend admission harness (SOURCE ONLY; native NOT_EXECUTED)
         shell: bash
         run: |
@@ -42,7 +48,6 @@ jobs:
           test "$rc" -ne 0
           ! grep -Fq "THREE_BACKEND_LOGICAL_ACTOR_GUEST=EXECUTED_PASS" "$RUNNER_TEMP/backends.out"
           echo "JAVA_LLVM_NET_GUEST_EXECUTED=false"
-      - uses: dtolnay/rust-toolchain@stable
       - name: Cargo formatting (Rust-only tools)
         run: |
           cargo fmt --manifest-path tools/reference/Cargo.toml --all -- --check
