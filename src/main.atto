@@ -31,14 +31,14 @@ define actor BrokerSupervisor as
   }
 
   receive(ActorMail<int> mail): void {
-    // No public integer opcode may change supervisor state.
-    // Runtime CONTROL lifecycle and authenticated accounting are pending.
+    // DENY-ALL: Acceptance/rejection/shutdown must come from a runtime CONTROL ingress with verified supervisor incarnation; ordinary user mail has no administration authority.
+    // Keep state {} and critical methods intact for checked compiler lowering.
     return;
   }
 end
 
 pub fnc main(): int {
-  // Fail closed: this source does not yet own an authenticated async TCP
-  // listener, so returning a successful broker exit would be misleading.
+  // The listener and protocol are not yet wired to authenticated, async TCP.
+  // Deny user-mail CONTROL and fail closed instead of reporting broker startup.
   return 2;
 }

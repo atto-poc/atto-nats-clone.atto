@@ -43,9 +43,8 @@ define actor NatsListenerActor as
   }
 
   receive(ActorMail<int> mail): void {
-    // Untrusted DATA mail cannot mint admission, release another session's
-    // credit, or stop the listener. Typed, generation-fenced runtime CONTROL
-    // and capability-checked session retirement are prerequisites.
+    // DENY-ALL: OPEN/CLOSE and listener STOP require a runtime-minted connection/supervisor capability. User int mail cannot consume quota or stop a listener.
+    // Keep state {} and critical methods intact for checked compiler lowering.
     return;
   }
 end

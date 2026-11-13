@@ -35,9 +35,8 @@ define actor RaftGroupActor as
   }
 
   receive(ActorMail<int> mail): void {
-    if mail.value > 0 then
-      self.observe_higher_term(mail.value);
-    fi
+    // DENY-ALL: Higher-term observations require verified Raft RPC identity and term admission, not an arbitrary positive user integer.
+    // Keep state {} and critical methods intact for checked compiler lowering.
     return;
   }
 end

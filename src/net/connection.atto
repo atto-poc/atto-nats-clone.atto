@@ -148,10 +148,8 @@ define actor ConnectionActor as
   }
 
   receive(ActorMail<int> mail): void {
-    // Deliberately deny *every* untrusted integer mailbox message.
-    // STOP/close requires a runtime-authenticated CONTROL capability bound to
-    // this exact actor incarnation. Data-mail integers convey no authority.
-    // Do not promote this scaffold to a live TCP session.
+    // DENY-ALL: An integer user message must not close a session, alter transport admission or act as runtime CONTROL. The runtime must fence the session generation.
+    // Keep state {} and critical methods intact for checked compiler lowering.
     return;
   }
 end
