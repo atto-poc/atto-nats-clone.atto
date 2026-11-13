@@ -23,9 +23,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -z "$(git status --porcelain)"
           test "$(git hash-object src/main/cpp/oreslang/runtime/ActorExecutionLedger.hpp)" = "9fde47fefe699c259606f38920572fad13205d45"
-          test "$(git hash-object src/main/cpp/oreslang/runtime/ActorInvocationFrames.hpp)" = "296dbe089cf6e9d53857b00b5694d94ca0cf6891"
+          test "$(git hash-object src/main/cpp/oreslang/runtime/ActorInvocationFrames.hpp)" = "e08d1214bc65c8eea7e0418ce25b4af14a9700f0"
           test "$(git hash-object tests/native_actor_invocation_frames_test.cpp)" = "9be5672a809df8db40b2399174c5122d8003b247"
-          echo "source_llvm_pr_head=6262a446c9f004fe82049ff166988bfbff245bde"
+          echo "source_llvm_pr_head=45fa977ea1e7bcf2d333c809f0aed13653967336"
           echo "HOST_CPP_FRAME_MODEL_ONLY=1"
           echo "ATTO_COMPILER_GUEST_EXECUTION=NOT_VERIFIED"
       - name: Clang C++17 O0 ASan UBSan runtime model
