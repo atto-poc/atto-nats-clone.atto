@@ -24,6 +24,8 @@ jobs:
           echo "EXACT_HEAD_TREE=$(git rev-parse HEAD^{tree})"
       - name: Verify Atto namespace directives
         run: bash ci/check-atto-namespaces.sh
+      - name: Enforce integer DATA cannot exercise CONTROL (source-only negative guard)
+        run: python3 ci/check-integer-data-control.py
       - name: Validate three-backend admission harness (SOURCE ONLY; native NOT_EXECUTED)
         shell: bash
         run: |
