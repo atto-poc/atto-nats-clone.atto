@@ -33,11 +33,11 @@ fn check_ingress(source: &str) -> Result<(), &'static str> {
         .filter(|(offset, word)| {
             let pos = *offset;
             let bytes = stripped.as_bytes();
-            let left = pos == 0
-                || (!bytes[pos - 1].is_ascii_alphanumeric() && bytes[pos - 1] != b'_');
+            let left =
+                pos == 0 || (!bytes[pos - 1].is_ascii_alphanumeric() && bytes[pos - 1] != b'_');
             let end = pos + word.len();
-            let right = end == bytes.len()
-                || (!bytes[end].is_ascii_alphanumeric() && bytes[end] != b'_');
+            let right =
+                end == bytes.len() || (!bytes[end].is_ascii_alphanumeric() && bytes[end] != b'_');
             left && right
         })
         .count();
