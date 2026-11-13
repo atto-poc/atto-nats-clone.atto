@@ -54,9 +54,8 @@ define actor StreamActor as
   }
 
   receive(ActorMail<int> mail): void {
-    if mail.value == -1 then
-      self.fence_leader();
-    fi
+    // DENY-ALL: Leader-term fencing is privileged consensus/CONTROL ingress, not an arbitrary user integer message.
+    // Keep state {} and critical methods intact for checked compiler lowering.
     return;
   }
 end
