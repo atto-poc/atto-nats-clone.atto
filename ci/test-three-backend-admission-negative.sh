@@ -13,7 +13,7 @@ guest_blob="$(git -C "$root" hash-object "$root/tests/native_actor_isolation_gue
 cat > "$tmp/fake-runner" <<EOF
 #!/usr/bin/env bash
 touch "$tmp/executed"
-printf '%s\\n' 'ATTO_TWO_ACTOR_LOGICAL_ISOLATION=PASS'
+printf '%s\n' 'ATTO_TWO_ACTOR_LOGICAL_ISOLATION=PASS'
 EOF
 chmod +x "$tmp/fake-runner"
 run_negative() {
@@ -24,10 +24,10 @@ run_negative() {
   digest="$(sha256sum "$runner" | cut -d' ' -f1)"
   rm -f "$tmp/executed"
   set +e
-  ATTO_APP_SHA="$app_sha" ATTO_APP_TREE="$app_tree" ATTO_GUEST_BLOB="$guest_blob" \\
-  ATTO_JAVA_COMPILER_CHECKOUT="$checkout" \\
-  ATTO_JAVA_COMPILER_SHA="$sha" ATTO_JAVA_COMPILER_TREE="$tree" \\
-  ATTO_JAVA_RUNNER="$runner" ATTO_JAVA_RUNNER_SHA256="$digest" \\
+  ATTO_APP_SHA="$app_sha" ATTO_APP_TREE="$app_tree" ATTO_GUEST_BLOB="$guest_blob" \
+  ATTO_JAVA_COMPILER_CHECKOUT="$checkout" \
+  ATTO_JAVA_COMPILER_SHA="$sha" ATTO_JAVA_COMPILER_TREE="$tree" \
+  ATTO_JAVA_RUNNER="$runner" ATTO_JAVA_RUNNER_SHA256="$digest" \
     bash "$root/ci/run-three-backend-actor-guest.sh" > "$tmp/out" 2> "$tmp/err"
   rc=$?
   set -e
@@ -46,7 +46,7 @@ run_negative same-application "$root" "$tmp/fake-runner" \
 # not accepted merely because its HEAD/tree and launcher digests are pinned.
 mkdir "$tmp/standin"
 git -C "$tmp/standin" init -q
-printf 'not a compiler\\n' > "$tmp/standin/README.md"
+printf 'not a compiler\n' > "$tmp/standin/README.md"
 git -C "$tmp/standin" add README.md
 git -C "$tmp/standin" -c user.email=test@example.invalid -c user.name=GateTest commit -qm standin
 run_negative unrelated-git "$tmp/standin" "$tmp/fake-runner" \
@@ -54,7 +54,7 @@ run_negative unrelated-git "$tmp/standin" "$tmp/fake-runner" \
 
 # 3. Even with a committed compiler-family manifest, a generated untracked
 # launcher cannot fake a compiler execution receipt.
-printf '<project></project>\\n' > "$tmp/standin/pom.xml"
+printf '<project></project>\n' > "$tmp/standin/pom.xml"
 git -C "$tmp/standin" add pom.xml
 git -C "$tmp/standin" -c user.email=test@example.invalid -c user.name=GateTest commit -qm manifest
 cp "$tmp/fake-runner" "$tmp/standin/launcher"
