@@ -3,7 +3,7 @@
 This repository has NOT certified a complete native NATS broker. Tracking issue:
 https://github.com/atto-poc/atto-nats-clone.atto/issues/29
 
-The same byte-identical tests/native/scalar_exact_source.atto is checked into
+The same byte-identical interop-native/scalar_exact_source.atto is checked into
 all four brokers. It proves only real Atto frontend -> native artifact scalar
 execution, NEVER an actor heap, borrow, asynchronous I/O or broker protocol.
 
