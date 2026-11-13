@@ -7,8 +7,8 @@ use atto_nats_reference::{Decoder, Frame};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -353,9 +353,12 @@ fn main() -> io::Result<()> {
         let socket = connection?;
         // Reserve capacity BEFORE allocating any connection worker.
         // Failing INFO writes and all later exits release this RAII permit.
-        if active.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (n < MAX_CLIENTS).then_some(n + 1)
-        }).is_err() {
+        if active
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < MAX_CLIENTS).then_some(n + 1)
+            })
+            .is_err()
+        {
             let _ = socket.shutdown(Shutdown::Both);
             continue;
         }
