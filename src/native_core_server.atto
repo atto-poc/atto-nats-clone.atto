@@ -170,8 +170,8 @@ pub fnc message(Bytes subject, int sid, Bytes payload): Bytes {
 // Only this task owns the mutable routing table. FIFO event admission gives
 // SUB -> PING -> PONG and UNSUB -> PING -> PONG meaningful barriers.
 pub async fnc router_loop(
-    Channel<Tuple<int, int, int, Bytes, Bytes, Channel<Bytes>>> events): void {
-  let mut List<Tuple<int, int, Bytes, Channel<Bytes>>> subscriptions = [];
+    Channel<Tuple[int, int, int, Bytes, Bytes, Channel<Bytes>]> events): void {
+  let mut List<Tuple[int, int, Bytes, Channel<Bytes>]> subscriptions = [];
   loop {
     [const op, const owner, const sid, const subject, const payload, const outbox] =
         await (nb readch events);
@@ -192,7 +192,7 @@ pub async fnc router_loop(
         subscriptions.add((owner, sid, subject, outbox));
       fi
     elseif op == 2 || op == 5 then
-      let mut List<Tuple<int, int, Bytes, Channel<Bytes>>> retained = [];
+      let mut List<Tuple[int, int, Bytes, Channel<Bytes>]> retained = [];
       let int i = 0;
       loop {
         if i == subscriptions.size then break; fi
@@ -238,7 +238,7 @@ pub async fnc writer_loop(NioWriter output, Channel<Bytes> outbox): void {
 
 pub async fnc reader_loop(
     NioReader input, int owner, Channel<Bytes> outbox,
-    Channel<Tuple<int, int, int, Bytes, Bytes, Channel<Bytes>>> events): void {
+    Channel<Tuple[int, int, int, Bytes, Bytes, Channel<Bytes>]> events): void {
   let pending = Bytes.empty();
   let bool connected = false;
   let bool stopping = false;
@@ -335,8 +335,8 @@ pub async fnc reader_loop(
 
 pub async routine main(): void {
   val listener = await network.listen_async("127.0.0.1", 4222);
-  val Channel<Tuple<int, int, int, Bytes, Bytes, Channel<Bytes>>> events =
-      Channel.new<Tuple<int, int, int, Bytes, Bytes, Channel<Bytes>>>(1024);
+  val Channel<Tuple[int, int, int, Bytes, Bytes, Channel<Bytes>]> events =
+      Channel.new<Tuple[int, int, int, Bytes, Bytes, Channel<Bytes>]>(1024);
   stdio.println("ATTO_NATIVE_NATS_EXPERIMENTAL=127.0.0.1:4222");
   task scope {
     let Future<void> routing = task { await router_loop(events); return; };
