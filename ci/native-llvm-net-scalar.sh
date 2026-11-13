@@ -20,10 +20,10 @@ check_tree() {
   printf '%s_SOURCE_HEAD=%s\n%s_SOURCE_TREE=%s\n' "$label" "$head" "$label" "$tree"
 }
 check_tree ATTO_APP "$root" "$ATTO_APP_EXPECTED_SHA" "$ATTO_APP_EXPECTED_TREE"
-fixture="$root/tests/native/scalar_exact_source.atto"
-[[ -f "$fixture" && ! -L "$fixture" && ! -L "$root/tests" && ! -L "$root/tests/native" ]] || { echo 'NOT_EXECUTED: missing/linked fixture' >&2; exit 66; }
+fixture="$root/interop-native/scalar_exact_source.atto"
+[[ -f "$fixture" && ! -L "$fixture" && ! -L "$root/interop-native" ]] || { echo 'NOT_EXECUTED: missing/linked fixture' >&2; exit 66; }
 blob="$(git -C "$root" hash-object -- "$fixture")"
-[[ "$blob" == "$(git -C "$root" rev-parse 'HEAD:tests/native/scalar_exact_source.atto')" ]] || { echo 'Fixture bytes changed' >&2; exit 65; }
+[[ "$blob" == "$(git -C "$root" rev-parse 'HEAD:interop-native/scalar_exact_source.atto')" ]] || { echo 'Fixture bytes changed' >&2; exit 65; }
 echo "ATTO_SCALAR_SOURCE_BLOB=$blob"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
