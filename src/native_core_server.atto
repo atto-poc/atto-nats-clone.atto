@@ -65,7 +65,7 @@ pub fnc decimal(int positive): Bytes {
       remaining = remaining - power;
       digit = digit + 1;
     }
-    if digit > 0 or started or power == 1 then
+    if digit > 0 || started || power == 1 then
       digits.add(48 + digit);
       started = true;
     fi
@@ -95,16 +95,16 @@ pub fnc words(borrow Bytes line): List[Bytes] {
 
 // Minimal strict Core-NATS publishing subject. No wildcards in publication.
 pub fnc valid_publish_subject(borrow Bytes name): bool {
-  if name.size() == 0 or name.size() > 255 then return false; fi
+  if name.size() == 0 || name.size() > 255 then return false; fi
   let int i = 0;
   loop {
     if i == name.size() then return true; fi
     val int c = name.byte_at(i);
     if c == 46 then
-      if i == 0 or i == name.size() - 1 then return false; fi
+      if i == 0 || i == name.size() - 1 then return false; fi
       if name.byte_at(i - 1) == 46 then return false; fi
-    elseif !((c >= 48 and c <= 57) or (c >= 65 and c <= 90) or
-             (c >= 97 and c <= 122) or c == 95 or c == 45) then
+    elseif !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) or
+             (c >= 97 && c <= 122) || c == 95 || c == 45) then
       return false;
     fi
     i = i + 1;
@@ -112,7 +112,7 @@ pub fnc valid_publish_subject(borrow Bytes name): bool {
 }
 
 pub fnc valid_subscribe_pattern(borrow Bytes name): bool {
-  if name.size() == 0 or name.size() > 255 then return false; fi
+  if name.size() == 0 || name.size() > 255 then return false; fi
   let int start = 0;
   loop {
     if start >= name.size() then return false; fi
@@ -136,8 +136,8 @@ pub fnc subject_matches(borrow Bytes pattern, borrow Bytes subject): bool {
   let int p = 0;
   let int s = 0;
   loop {
-    if p >= pattern.size() or s >= subject.size() then
-      return p == pattern.size() and s == subject.size();
+    if p >= pattern.size() || s >= subject.size() then
+      return p == pattern.size() && s == subject.size();
     fi
     val int pe = pattern.index_of(46, p);
     val int se = subject.index_of(46, s);
@@ -151,7 +151,7 @@ pub fnc subject_matches(borrow Bytes pattern, borrow Bytes subject): bool {
     if !matches_text(rt borrow part, "*") then
       if !bytes_equal(rt borrow part, rt borrow token) then return false; fi
     fi
-    if pe == -1 or se == -1 then return pe == -1 and se == -1; fi
+    if pe == -1 || se == -1 then return pe == -1 && se == -1; fi
     p = pe + 1;
     s = se + 1;
   }
@@ -181,7 +181,7 @@ pub async fnc router_loop(
       loop {
         if i == subscriptions.size then break; fi
         [const client_id, const old_sid, const old_pattern, const sink] = subscriptions.get(i);
-        if client_id == owner and old_sid == sid then duplicate = true; fi
+        if client_id == owner && old_sid == sid then duplicate = true; fi
         i = i + 1;
       }
       if duplicate then
@@ -191,13 +191,13 @@ pub async fnc router_loop(
       else
         subscriptions.add((owner, sid, subject, outbox));
       fi
-    elseif op == 2 or op == 5 then
+    elseif op == 2 || op == 5 then
       let mut List<Tuple<int, int, Bytes, Channel<Bytes>>> retained = [];
       let int i = 0;
       loop {
         if i == subscriptions.size then break; fi
         [const client_id, const old_sid, const pattern, const sink] = subscriptions.get(i);
-        if client_id != owner or (op == 2 and old_sid != sid) then
+        if client_id != owner || (op == 2 && old_sid != sid) then
           retained.add((client_id, old_sid, pattern, sink));
         fi
         i = i + 1;
@@ -257,7 +257,7 @@ pub async fnc reader_loop(
         if pending.size() - consumed > 4096 then stopping = true; fi
         break;
       fi
-      if nl <= consumed or pending.byte_at(nl - 1) != 13 or nl - consumed > 4096 then
+      if nl <= consumed || pending.byte_at(nl - 1) != 13 || nl - consumed > 4096 then
         stopping = true;
         break;
       fi
@@ -266,7 +266,7 @@ pub async fnc reader_loop(
       if parts.size == 0 then stopping = true; break; fi
       val verb = parts.get(0).copy();
       if matches_text(rt borrow verb, "PUB") then
-        if !connected or parts.size != 3 then stopping = true; break; fi
+        if !connected || parts.size != 3 then stopping = true; break; fi
         val topic = parts.get(1).copy();
         val count_word = parts.get(2).copy();
         if !valid_publish_subject(rt borrow topic) then stopping = true; break; fi
@@ -283,8 +283,8 @@ pub async fnc reader_loop(
         await (nb writech events, (3, owner, 0, topic, data, outbox));
         consumed = start + length + 2;
       elseif matches_text(rt borrow verb, "CONNECT") then
-        if connected or line.size() < 10 or
-           line.byte_at(8) != 123 or line.byte_at(line.size() - 1) != 125 then
+        if connected || line.size() < 10 or
+           line.byte_at(8) != 123 || line.byte_at(line.size() - 1) != 125 then
           stopping = true;
           break;
         fi
@@ -298,18 +298,18 @@ pub async fnc reader_loop(
         if parts.size != 1 then stopping = true; break; fi
         consumed = nl + 1;
       elseif matches_text(rt borrow verb, "SUB") then
-        if !connected or parts.size != 3 then stopping = true; break; fi
+        if !connected || parts.size != 3 then stopping = true; break; fi
         val topic = parts.get(1).copy();
         val number = parts.get(2).copy();
         val int sid = parse_number(rt borrow number, 100000000);
-        if sid <= 0 or !valid_subscribe_pattern(rt borrow topic) then
+        if sid <= 0 || !valid_subscribe_pattern(rt borrow topic) then
           stopping = true;
           break;
         fi
         await (nb writech events, (1, owner, sid, topic, Bytes.empty(), outbox));
         consumed = nl + 1;
       elseif matches_text(rt borrow verb, "UNSUB") then
-        if !connected or parts.size != 2 then stopping = true; break; fi
+        if !connected || parts.size != 2 then stopping = true; break; fi
         val number = parts.get(1).copy();
         val int sid = parse_number(rt borrow number, 100000000);
         if sid <= 0 then stopping = true; break; fi
