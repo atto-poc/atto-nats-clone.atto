@@ -31,20 +31,15 @@ define actor BrokerSupervisor as
   }
 
   receive(ActorMail<int> mail): void {
-    if mail.value == 1 then
-      self.record_accept();
-    elif mail.value == 2 then
-      self.record_rejection();
-    elif mail.value == 3 then
-      self.seal();
-    fi
+    // DENY-ALL: Acceptance/rejection/shutdown must come from a runtime CONTROL ingress with verified supervisor incarnation; ordinary user mail has no administration authority.
+    // Keep state {} and critical methods intact for checked compiler lowering.
     return;
   }
 end
 
 pub fnc main(): int {
-  // There is no compiler-verified native TCP listener or routed broker yet.
-  // Do not synthesize an accepted connection or return success to a supervisor.
-  // The actor above is a source contract only, not a running NATS server.
+  // No native TCP listener or authenticated NATS session is compiled yet.
+  // A broker that cannot accept clients must not claim a successful start.
+  // Keep the privileged integer user-mail receive path deny-all above.
   return 2;
 }
