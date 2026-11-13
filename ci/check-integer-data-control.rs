@@ -30,14 +30,15 @@ fn check_ingress(source: &str) -> Result<(), &'static str> {
     // This is conservative until the compiler supplies authenticated AST.
     let receiver_count = stripped
         .match_indices("receive")
-        .filter(|(offset, _)| {
+        .filter(|(offset, word)| {
             let pos = *offset;
-            if pos == 0 {
-                true
-            } else {
-                let previous = stripped.as_bytes()[pos - 1];
-                !previous.is_ascii_alphanumeric() && previous != b'_'
-            }
+            let bytes = stripped.as_bytes();
+            let left = pos == 0
+                || (!bytes[pos - 1].is_ascii_alphanumeric() && bytes[pos - 1] != b'_');
+            let end = pos + word.len();
+            let right = end == bytes.len()
+                || (!bytes[end].is_ascii_alphanumeric() && bytes[end] != b'_');
+            left && right
         })
         .count();
     if receiver_count != 1 {
@@ -107,6 +108,11 @@ mod tests {
     fn exact_return_only_is_allowed() {
         assert!(check_ingress(&source("return;")).is_ok());
         assert!(check_ingress(&source("// harmless comment\nreturn;")).is_ok());
+        // "received" and "receiver" identifiers are not receive methods.
+        assert!(check_ingress(
+            &(source("return;") + "\nlet int received_commands = 0;\nlet int receiver_id = 1;")
+        )
+        .is_ok());
     }
 
     #[test]
