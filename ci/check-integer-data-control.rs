@@ -128,8 +128,14 @@ mod tests {
     fn malformed_or_ambiguous_declarations_fail_closed() {
         assert!(check_ingress("define actor A as end").is_err());
         assert!(check_ingress(&(source("return;") + &source("return;"))).is_err());
-        assert!(check_ingress(&(source("return;") + "\nreceive(ActorMail<int> other): void { self.stop(); }")).is_err());
-        assert!(check_ingress(&(source("return;") + "\nreceive (ActorMail<int> x): void { self.stop(); }")).is_err());
+        assert!(check_ingress(
+            &(source("return;") + "\nreceive(ActorMail<int> other): void { self.stop(); }")
+        )
+        .is_err());
+        assert!(check_ingress(
+            &(source("return;") + "\nreceive (ActorMail<int> x): void { self.stop(); }")
+        )
+        .is_err());
         assert!(check_ingress(&source("return; {")).is_err());
         assert!(check_ingress(&source("/* disguise */ return;")).is_err());
         assert!(check_ingress(&source("return; // comment\nself.stop();")).is_err());
