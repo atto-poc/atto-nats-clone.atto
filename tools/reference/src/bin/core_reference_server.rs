@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -23,6 +24,12 @@ const INFO: &[u8] = b"INFO {\"server_id\":\"rust-reference\",\"version\":\"0.1\"
 struct Client {
     output: SyncSender<Vec<u8>>,
     socket: TcpStream,
+}
+struct ConnectionPermit(Arc<AtomicUsize>);
+impl Drop for ConnectionPermit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 struct Target {
     client: u64,
@@ -341,13 +348,22 @@ fn main() -> io::Result<()> {
     println!("NATS_RUST_REFERENCE={}", listener.local_addr()?);
     io::stdout().flush()?;
     let broker = Arc::new(Mutex::new(Broker::new()));
+    let active = Arc::new(AtomicUsize::new(0));
     for connection in listener.incoming() {
         let socket = connection?;
+        // Reserve capacity BEFORE allocating any connection worker.
+        // Failing INFO writes and all later exits release this RAII permit.
+        if active.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            (n < MAX_CLIENTS).then_some(n + 1)
+        }).is_err() {
+            let _ = socket.shutdown(Shutdown::Both);
+            continue;
+        }
+        let permit = ConnectionPermit(Arc::clone(&active));
         let broker = Arc::clone(&broker);
-        // Admission is enforced in register() before any connection is live.
         thread::spawn(move || {
-            // INFO must be sent before any client command responses.
-            // The socket is cloned so INFO bytes cannot be reordered with PONG.
+            let _permit = permit;
+            // INFO must precede all command responses on this connection.
             let mut info = socket.try_clone().ok();
             if let Some(ref mut output) = info {
                 if output.write_all(INFO).is_err() {
