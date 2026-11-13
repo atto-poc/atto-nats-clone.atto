@@ -242,7 +242,21 @@ impl RouterModel {
     }
 
     pub fn unsubscribe(&mut self, subscription_id: u64) -> bool {
-        self.subscriptions.remove(&subscription_id).is_some()
+        let Some(subscription) = self.subscriptions.remove(&subscription_id) else {
+            return false;
+        };
+        // Without this, attacker-controlled queue names can leave a cursor
+        // behind after every subscribe / publish / unsubscribe cycle.
+        if let Some(group) = subscription.queue {
+            if !self
+                .subscriptions
+                .values()
+                .any(|sub| sub.queue.as_deref() == Some(group.as_str()))
+            {
+                self.group_cursors.remove(&group);
+            }
+        }
+        true
     }
 
     pub fn recipients(&mut self, subject: &str) -> Vec<u64> {
@@ -394,6 +408,25 @@ mod tests {
         assert_eq!(router.recipients("orders.shipped"), vec![1, 3]);
         assert!(router.unsubscribe(3));
         assert_eq!(router.recipients("orders.shipped"), vec![1, 4]);
+    }
+
+    #[test]
+    fn queue_cursor_is_reclaimed_when_last_member_leaves() {
+        let mut router = RouterModel::new(3);
+        for id in 1..=128 {
+            let queue = format!("ephemeral-group-{id}");
+            router
+                .subscribe(Subscription {
+                    id,
+                    subject: "events.>".into(),
+                    queue: Some(queue),
+                })
+                .unwrap();
+            assert_eq!(router.recipients("events.created"), vec![id]);
+            assert_eq!(router.group_cursors.len(), 1);
+            assert!(router.unsubscribe(id));
+            assert!(router.group_cursors.is_empty());
+        }
     }
 
     #[test]

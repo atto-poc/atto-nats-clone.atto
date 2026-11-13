@@ -43,6 +43,12 @@ jobs:
           cargo clippy --manifest-path tools/guest-gate/Cargo.toml --all-targets --locked -- -D warnings
           cargo clippy --manifest-path tools/tcp-interop/Cargo.toml --all-targets --locked -- -D warnings
           cargo clippy --manifest-path tools/byte-transport/Cargo.toml --all-targets --locked -- -D warnings
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Compare independent Rust and Java reference router outputs
+        run: bash ci/reference-router-benchmark.sh 5000
       - name: State evidence scope precisely
         run: |
           echo "EVIDENCE_SCOPE=RUST_REFERENCE_GUEST_GATE_TCP_CLIENT_AND_BYTE_HOST_FIXTURES_ONLY"
