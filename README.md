@@ -1,5 +1,17 @@
 # AttoNATS
 
+## Native AttoLang NATS core server, 2026-11-13 (current)
+
+`src/server.atto` is a NATS core server written entirely in AttoLang:
+
+- protocol parsing, subject wildcards, queue groups, request-reply and `MSG` encoding are all AttoLang code;
+- one router task owns all subscriptions;
+- each connection is split into a reader task and a coalescing writer task.
+
+It passes **31/31** black-box checks in `tools/nats-conformance`, the same checks the official `nats-server` passes. Throughput on the Java backend is far below the 70% target (about 0.4% for fan-out, about 17% for request-reply round trips). LLVM and .NET cannot compile it yet. Evidence, commands and causes: [docs/NATIVE_ATTO_SERVER_2026_11_13.md](docs/NATIVE_ATTO_SERVER_2026_11_13.md).
+
+The older sections below describe the earlier staged design; its Rust reference oracle is not part of the native server.
+
 AttoLang-first, single-repository implementation of a NATS Core + JetStream-compatible broker.
 
 **Current status:** implementation foundation. Not production ready, not yet certified protocol-compatible, and not yet compiler/guest-verified. This is not an upstream NATS distribution.
