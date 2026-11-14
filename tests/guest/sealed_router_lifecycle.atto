@@ -1,0 +1,58 @@
+use namespace guest;
+
+// REQUIRED future compiler/runtime acceptance, currently NOT_EXECUTED.
+// This is a minimal *actual actor* state-loan and mailbox ordering proof.
+// Unlike production, the test uses integer mail to drive the three turns;
+// production SubjectRouterActor must retain deny-all integer control mail.
+define actor SealedRouterAcceptance as
+  state {
+    let int generation = 1;
+    let int admitted = 0;
+    let bool sealed = false;
+  }
+
+  critical reserve(int expected): bool {
+    let bool accepted = false;
+    self.handle_state(|mut s| -> {
+      if !s.sealed && expected == s.generation && s.admitted < 1 then
+        s.admitted = s.admitted + 1;
+        accepted = true;
+      fi
+    });
+    return accepted;
+  }
+
+  critical fence_generation(): void {
+    self.handle_state(|mut s| -> {
+      s.generation = s.generation + 1;
+      s.admitted = 0;
+    });
+    return;
+  }
+
+  receive(ActorMail<int> mail): void {
+    if mail.value == 1 then
+      if self.reserve(1) then
+        stdio.println("ATTO_SEALED_ROUTER_ACCEPTED");
+      fi
+    elseif mail.value == 2 then
+      self.fence_generation();
+    elseif mail.value == 3 then
+      if !self.reserve(1) then
+        stdio.println("ATTO_SEALED_ROUTER_STALE_REJECTED");
+      fi
+      self.end();
+    fi
+    return;
+  }
+end
+
+pub async routine main(): void {
+  val actor = spawn SealedRouterAcceptance();
+  await actor.get_ready();
+  actor.send(1);
+  actor.send(2);
+  actor.send(3);
+  await actor.get_done();
+  return;
+}
