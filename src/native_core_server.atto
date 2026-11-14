@@ -11,7 +11,7 @@ use namespace nats_native;
 // Loopback only; 16 lifetime connections, 256 subscriptions, 64 KiB payload,
 // 4 KiB control lines, 128 KiB unparsed input, 32 buffered replies/client.
 // NOT YET: full CONNECT JSON validation, ACL/TLS, queue groups, headers,
-// request/reply, auto-unsubscribe, persistence, fairness under slow clients.
+// request/reply, auto-unsubscribe, persistence, hard writer timeouts.
 // This file is NOT proof of compiler, native guest or protocol execution.
 
 // Helpers only use already implemented Bytes, List, task, and Channel surfaces.
@@ -172,10 +172,19 @@ pub fnc message(Bytes subject, int sid, Bytes payload): Bytes {
 pub async fnc router_loop(
     Channel<Tuple[int, int, int, Bytes, Bytes, Channel<Bytes>]> events): void {
   let mut List<Tuple[int, int, Bytes, Channel<Bytes>]> subscriptions = [];
+  // Lifetime IDs are capped at 16. Never re-admit an evicted slow session.
+  let mut List<int> evicted = [];
   loop {
     [const op, const owner, const sid, const subject, const payload, const outbox] =
         await (nb readch events);
-    if op == 1 then
+    let bool banned = false;
+    let int ban_index = 0;
+    loop {
+      if ban_index == evicted.size then break; fi
+      if evicted.get(ban_index) == owner then banned = true; fi
+      ban_index = ban_index + 1;
+    }
+    if op == 1 && !banned then
       let bool duplicate = false;
       let int i = 0;
       loop {
@@ -185,9 +194,15 @@ pub async fnc router_loop(
         i = i + 1;
       }
       if duplicate then
-        await (nb writech outbox, Bytes.from_string("-ERR duplicate subscription\r\n"));
+        if !(try writech outbox, Bytes.from_string("-ERR duplicate subscription\r\n")) then
+          outbox.close();
+          evicted.add(owner);
+        fi
       elseif subscriptions.size >= 256 then
-        await (nb writech outbox, Bytes.from_string("-ERR subscription limit\r\n"));
+        if !(try writech outbox, Bytes.from_string("-ERR subscription limit\r\n")) then
+          outbox.close();
+          evicted.add(owner);
+        fi
       else
         subscriptions.add((owner, sid, subject, outbox));
       fi
@@ -203,18 +218,45 @@ pub async fnc router_loop(
         i = i + 1;
       }
       subscriptions = retained;
-    elseif op == 3 then
+    elseif op == 3 && !banned then
       let int i = 0;
       loop {
         if i == subscriptions.size then break; fi
         [const client_id, const dest_sid, const pattern, const sink] = subscriptions.get(i);
-        if subject_matches(rt borrow pattern, rt borrow subject) then
-          await (nb writech sink, message(subject.copy(), dest_sid, payload.copy()));
+        if !sink.is_closed() && subject_matches(rt borrow pattern, rt borrow subject) then
+          // An immediate send never parks this router on a slow subscriber.
+          if !(try writech sink, message(subject.copy(), dest_sid, payload.copy())) then
+            sink.close();
+            let bool already_evicted = false;
+            let int j = 0;
+            loop {
+              if j == evicted.size then break; fi
+              if evicted.get(j) == client_id then already_evicted = true; fi
+              j = j + 1;
+            }
+            if !already_evicted then evicted.add(client_id); fi
+          fi
         fi
         i = i + 1;
       }
-    elseif op == 4 then
-      await (nb writech outbox, Bytes.from_string("PONG\r\n"));
+      // Eviction is permanent for this session incarnation. Remove every
+      // subscription, not just the SID that overflowed.
+      let mut List<Tuple[int, int, Bytes, Channel<Bytes>]> retained = [];
+      let int k = 0;
+      loop {
+        if k == subscriptions.size then break; fi
+        [const client_id, const old_sid, const pattern, const sink] = subscriptions.get(k);
+        if !sink.is_closed() then
+          retained.add((client_id, old_sid, pattern, sink));
+        fi
+        k = k + 1;
+      }
+      subscriptions = retained;
+    elseif op == 4 && !banned then
+      if !(try writech outbox, Bytes.from_string("PONG\r\n")) then
+        outbox.close();
+        evicted.add(owner);
+      fi
     fi
   }
 }
@@ -223,16 +265,19 @@ pub async fnc router_loop(
 // NioReader is suspended. Empty Bytes is a private CLOSE sentinel, never a
 // protocol frame. No host-side NATS routing occurs.
 pub async fnc writer_loop(NioWriter output, Channel<Bytes> outbox): void {
-  await output.write_owned_bytes_async(
-      Bytes.from_string("INFO {\"server_id\":\"atto-native-core\",\"version\":\"0.1\","
-          + "\"proto\":1,\"max_payload\":65536}\r\n"));
-  loop {
-    val data = await (nb readch outbox);
-    if data.size() == 0 then
-      await output.close_async();
-      return;
-    fi
-    await output.write_owned_bytes_async(data);
+  // Closing the outbox is the sole terminal signal. Close has no mailbox
+  // admission dependency: it is safe even when the queue is already full.
+  try {
+    await output.write_owned_bytes_async(
+        Bytes.from_string("INFO {\"server_id\":\"atto-native-core\",\"version\":\"0.1\","
+            + "\"proto\":1,\"max_payload\":65536}\r\n"));
+    loop {
+      val data = await (nb readch outbox);
+      await output.write_owned_bytes_async(data);
+    }
+  } catch (err) {
+    await output.close_async();
+    return;
   }
 }
 
@@ -243,7 +288,12 @@ pub async fnc reader_loop(
   let bool connected = false;
   let bool stopping = false;
   loop {
-    val chunk = await input.read_owned_bytes_async(8192);
+    let chunk = Bytes.empty();
+    try {
+      chunk = await input.read_owned_bytes_async(8192);
+    } catch (err) {
+      break;
+    }
     if chunk.size() == 0 then break; fi
     pending = pending.concat(chunk);
     if pending.size() > 131072 then
@@ -329,7 +379,8 @@ pub async fnc reader_loop(
   // Remove every subscription before terminating this client's write-half.
   await (nb writech events, (5, owner, 0, Bytes.empty(), Bytes.empty(), outbox));
   await input.close_async();
-  await (nb writech outbox, Bytes.empty());
+  // Never await an empty-slot sentinel when the writer is slow/full.
+  outbox.close();
   return;
 }
 
