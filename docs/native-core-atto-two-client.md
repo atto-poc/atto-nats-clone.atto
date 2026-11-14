@@ -33,11 +33,12 @@ bash ci/real-native-core-gate.sh
 
 The gate packages the real compiler, launches `dev.oreslang.launcher.OresMain` running the actual .atto file, requires guest readiness, and invokes the independent Rust TCP client in both single-client and **two-client** modes. It then verifies the process is still alive and kills the process group. A positive Rust reference test, copied JSON output, a standalone host broker, or an unexecuted workflow cannot satisfy this gate.
 
-### Evidence status
+### Executed evidence status (updated after merges)
 
-- Reference Rust/Java comparisons and reference Rust TCP tests: executed in prior exact-head CI.
-- This new native Atto TCP program: **NOT_COMPILED / NOT_EXECUTED** until a real compiler-backed acceptance run reports a nonzero executed guest test count and passing Rust probes.
-- LLVM and .NET: **NOT_EXECUTED**.
-- Cross-backend parity and 70%-performance goal: **NOT_ESTABLISHED**.
+- The Java/GraalVM compiler source `oreslang-source.java@a44be1ceefa2af4ae30ed61b8b0b0bf570b6127f` was built from its exact `src/main` Git tree `442107587c2fd09661ef9ae97a1ee246eae6aad4` in a **funded private Actions carrier**.
+- [Real guest run 43523864335](https://github.com/akrion-sim/akrion-sim-e2e/actions/runs/43523864335) executed the `.atto` Core NATS TCP slice and passed independent Rust single-client and two-client routing/unsubscribe probes. This is not a host reference standing in for the Atto program.
+- [Real guest run 43551944383](https://github.com/akrion-sim/akrion-sim-e2e/actions/runs/43551944383) additionally passed the 160 × 64-KiB slow-consumer isolation probe against exact PR #35 source. The verified native guest blob is `6936325e2350b9088c1b306880fb1c6d831a33d5`. Runtime support and tests do **not** establish forced cancellation of a stalled NIO write.
+- The router is currently a **single Atto task owning a subscription list**, not a compiled actor with `state {}` and `critical-read`/`critical-write` loans. That separate compiler/runtime requirement and a fail-closed future test are documented in [sealed-router-admission.md](sealed-router-admission.md).
+- LLVM and .NET: **NOT_EXECUTED** for this native Core NATS server; cross-backend parity, production security, JetStream and the 70% performance target are **NOT ESTABLISHED**.
 
-Do not merge this native feature as fully working or cite source-only CI as guest execution.
+Do not equate executed task-owned routing with actor-owned sealed-state lowering or infer production broker readiness.
