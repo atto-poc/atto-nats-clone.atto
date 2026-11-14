@@ -493,7 +493,16 @@ pub async fnc reader(NioReader input, int client,
         fi
         val sid = pending.slice(f.get(2), f.get(3));
         let int max = 0;
-        if nf == 6 then max = parse_count(rt borrow pending, f.get(4), f.get(5)); fi
+        if nf == 6 then
+          max = parse_count(rt borrow pending, f.get(4), f.get(5));
+          // Never treat a malformed count (-1) as immediate unsubscribe.
+          // Reject the command before it mutates actor-owned router state.
+          if max < 0 then
+            await input.close_async();
+            await send(requests, 7, client, Bytes.from_string("Invalid Unsubscribe Limit"), Bytes.empty(), Bytes.empty(), 0, outbox);
+            return;
+          fi
+        fi
         pos = lf + 1;
         await send(requests, 3, client, Bytes.empty(), Bytes.empty(), sid, max, outbox);
       elseif word_is(rt borrow pending, op_start, op_end, "PING") then
