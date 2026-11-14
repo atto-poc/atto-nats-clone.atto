@@ -15,6 +15,14 @@
 
 **Known blockers** before any promotion: complete CONNECT authentication/JSON validation; queue groups and reply subjects; header support; client cleanup on all failures; slow subscriber queue rejection (the router currently awaits a full recipient queue, which can stall other clients); supervised actor state; native AOT; LLVM and .NET. The current source uses a single owner task and does **not** establish sealed actor/state compatibility.
 
+## Bounded slow-consumer and disconnect mitigation
+
+The `fix/native-nats-slow-consumer-session-20261113` experiment replaces router-side `await (nb writech sink, ...)` with **immediate `try writech` admission**. On a full outbox, the router closes that subscriber's channel, permanently fences its monotonically assigned session ID, and drops all related subscriptions after fan-out. PING replies also use immediate admission instead of parking the router on a saturated session. The reader closes the outbox directly after disconnect; it must never wait to enqueue a zero-length sentinel when the queue is already full. The writer catches channel closure and retires its own socket half.
+
+`tools/tcp-interop --slow-consumer` is an **external Rust TCP client probe**, not a mock broker. It deliberately stops reading from one subscriber, publishes 160 binary 64-KiB messages to fill the bounded outbox, then verifies that a fresh subscriber can receive a message while its independent publisher still gets PONG. It also tests progress after a disconnected client. Both this probe and the older direct/two-client acceptance probes must run against a pinned **real Atto guest** before promotion.
+
+**Security and lifecycle limits still outstanding:** no authenticated CONNECT, no TLS, no remote binding, no guaranteed hard timeout/cancellation of a kernel write already pending in the writer task, lifetime cap of 16 accepted sockets rather than 16 concurrently reusable slots, no sealed actor-state runtime, and no multi-backend/production certification. Closing an outbox prevents further router admission; it alone is *not* proof that a stalled kernel write has been forcibly cancelled.
+
 ## Real guest acceptance (not an illustrative fixture)
 
 The fail-closed integration gate is `ci/real-native-core-gate.sh`. It requires separately available real compiler sources and all exact Git source/tree/blob identities:
