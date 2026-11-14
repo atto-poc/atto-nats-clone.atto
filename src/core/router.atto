@@ -11,12 +11,17 @@ define actor SubjectRouterActor as
     let bool sealed = false;
   }
 
-  // Admission must happen after an authenticated, generation-checked
-  // subscription request. Actual subscription index/ADT wiring is pending.
+  // State and critical methods are a normative source contract, NOT compiled
+  // actor execution: sealed state-loan lowering is still denied upstream.
+  // The live native TCP server currently has a single task-owned router;
+  // actor ownership parity requires real lowering and typed mailbox admission.
+  // Only the runtime-minted ingress capability may invoke these methods in
+  // production. Critical state access alone does NOT authenticate the caller;
+  // the pending typed mailbox admission must validate the sender capability.
   critical add_subscription(int expected_generation): bool {
     let bool admitted = false;
     self.handle_state(|mut s| -> {
-      if !s.sealed and expected_generation == s.generation and
+      if !s.sealed && expected_generation == s.generation &&
          s.subscription_count < s.max_subscriptions then
         s.subscription_count = s.subscription_count + 1;
         admitted = true;
@@ -25,10 +30,26 @@ define actor SubjectRouterActor as
     return admitted;
   }
 
+  // A disconnect must release only subscriptions from this generation.
+  // A stale session must not decrement a freshly restarted router's quota.
+  critical remove_subscription(int expected_generation): bool {
+    let bool released = false;
+    self.handle_state(|mut s| -> {
+      if !s.sealed && expected_generation == s.generation &&
+         s.subscription_count > 0 then
+        s.subscription_count = s.subscription_count - 1;
+        released = true;
+      fi
+    });
+    return released;
+  }
+
   critical record_route(int expected_generation): bool {
     let bool accepted = false;
     self.handle_state(|mut s| -> {
-      if !s.sealed and expected_generation == s.generation then
+      // Saturation must fail closed rather than wrap a sequence number.
+      if !s.sealed && expected_generation == s.generation &&
+         s.routed_messages < 2147483647 then
         s.routed_messages = s.routed_messages + 1;
         accepted = true;
       fi
@@ -36,23 +57,40 @@ define actor SubjectRouterActor as
     return accepted;
   }
 
+  critical current_generation(): int {
+    let int epoch = -1;
+    self.handle_state(|s| -> {
+      epoch = s.generation;
+    });
+    return epoch;
+  }
+
+  // Runtime CONTROL only: user messages cannot call this indirectly.
+  // On exhaustion, the generation cannot wrap and be reused.
   critical bump_generation(): bool {
     let bool bumped = false;
     self.handle_state(|mut s| -> {
       if !s.sealed then
-        s.generation = s.generation + 1;
+        if s.generation >= 2147483647 then
+          s.sealed = true;
+        else
+          s.generation = s.generation + 1;
+          bumped = true;
+        fi
         s.subscription_count = 0;
-        bumped = true;
       fi
     });
     return bumped;
   }
 
+  // Permanent stop revokes admission regardless of epoch exhaustion.
   critical seal_router(): void {
     self.handle_state(|mut s| -> {
       if !s.sealed then
         s.sealed = true;
-        s.generation = s.generation + 1;
+        if s.generation < 2147483647 then
+          s.generation = s.generation + 1;
+        fi
         s.subscription_count = 0;
       fi
     });
