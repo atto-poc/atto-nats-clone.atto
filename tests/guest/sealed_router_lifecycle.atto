@@ -48,11 +48,11 @@ define actor SealedRouterAcceptance as
 end
 
 pub async routine main(): void {
-  val actor = spawn SealedRouterAcceptance();
-  await actor.get_ready();
-  actor.send(1);
-  actor.send(2);
-  actor.send(3);
-  await actor.get_done();
+  val worker = spawn SealedRouterAcceptance();
+  await worker.get_ready();
+  worker.send(1);
+  worker.send(2);
+  worker.send(3);
+  await worker.get_done();
   return;
 }
