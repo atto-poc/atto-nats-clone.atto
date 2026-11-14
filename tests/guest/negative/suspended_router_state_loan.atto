@@ -1,0 +1,24 @@
+use namespace guest;
+
+// REQUIRED future negative test: this must NOT compile once state lowering
+// exists. A mutable state loan cannot cross await or socket suspension.
+// A generic 'unsupported state{}' parser error must not count as this pass.
+define actor IllegalSuspendedStateLoan as
+  state {
+    let int count = 0;
+  }
+
+  critical unsafe_mutate(): void {
+    self.handle_state(|mut s| -> {
+      await process.sleep_async(1);
+      s.count = 2;
+    });
+    return;
+  }
+
+  receive(ActorMail<int> mail): void {
+    return;
+  }
+end
+
+pub fnc main(): int { return 0; }
