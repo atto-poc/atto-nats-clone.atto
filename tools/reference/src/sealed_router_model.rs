@@ -256,7 +256,10 @@ mod tests {
     fn supervisor_control_cannot_cross_router_incarnations() {
         let (mut a, a_root) = RouterAdmission::new(1, 4).unwrap();
         let (mut b, b_root) = RouterAdmission::new(2, 4).unwrap();
-        assert_eq!(b.advance_generation(&a_root), Err(AdmissionError::Unauthorized));
+        assert_eq!(
+            b.advance_generation(&a_root),
+            Err(AdmissionError::Unauthorized)
+        );
         assert_eq!(a.admit_session(&b_root), Err(AdmissionError::Unauthorized));
         assert_eq!(b.seal(&a_root), Err(AdmissionError::Unauthorized));
         assert_eq!(b.generation(), 1);
@@ -275,20 +278,29 @@ mod tests {
         assert_eq!(router.subscribe(&session, 2), Err(AdmissionError::Sealed));
         assert_eq!(router.record_route(&session), Err(AdmissionError::Sealed));
         assert_eq!(router.admit_session(&root), Err(AdmissionError::Sealed));
-        assert_eq!(router.advance_generation(&root), Err(AdmissionError::Sealed));
+        assert_eq!(
+            router.advance_generation(&root),
+            Err(AdmissionError::Sealed)
+        );
     }
 
     #[test]
     fn overflow_seals_before_epoch_or_route_counter_wrap() {
         let (mut router, root) = RouterAdmission::new(13, 1).unwrap();
         router.generation = u64::MAX;
-        assert_eq!(router.advance_generation(&root), Err(AdmissionError::Exhausted));
+        assert_eq!(
+            router.advance_generation(&root),
+            Err(AdmissionError::Exhausted)
+        );
         assert!(router.is_sealed());
         assert_eq!(router.generation(), u64::MAX);
         let (mut routes, route_root) = RouterAdmission::new(14, 1).unwrap();
         let session = routes.admit_session(&route_root).unwrap();
         routes.routed_messages = u64::MAX;
-        assert_eq!(routes.record_route(&session), Err(AdmissionError::Exhausted));
+        assert_eq!(
+            routes.record_route(&session),
+            Err(AdmissionError::Exhausted)
+        );
         assert_eq!(routes.routed_messages, u64::MAX);
     }
 }
