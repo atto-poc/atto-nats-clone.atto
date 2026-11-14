@@ -24,6 +24,8 @@ jobs:
           echo "EXACT_HEAD_TREE=$(git rev-parse HEAD^{tree})"
       - name: Verify Atto namespace directives
         run: bash ci/check-atto-namespaces.sh
+      - name: Verify sealed-router real-compiler admission script syntax (NOT guest execution)
+        run: bash -n ci/real-sealed-router-admission.sh
       - uses: dtolnay/rust-toolchain@stable
       - name: Cargo formatting (Rust-only tools)
         run: |
