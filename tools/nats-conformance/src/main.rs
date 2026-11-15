@@ -83,7 +83,7 @@ impl Client {
             let size: usize = parts[parts.len() - 1]
                 .parse()
                 .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bad MSG size"))?;
-            let mut payload = vec![0u8; size + 2];
+            let mut payload = vec![0u8; checked_msg_wire_len(size)?];
             self.stream.read_exact(&mut payload)?;
             if !payload.ends_with(b"\r\n") {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "MSG payload missing CRLF"));
@@ -128,6 +128,16 @@ impl Checker {
             eprintln!("FAIL {name}:\n  want {want:?}\n  got  {got:?}");
         }
     }
+}
+
+const MAX_CONFORMANCE_MSG_BYTES: usize = 1024 * 1024;
+
+fn checked_msg_wire_len(size: usize) -> io::Result<usize> {
+    if size > MAX_CONFORMANCE_MSG_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "MSG exceeds 1 MiB conformance cap"));
+    }
+    size.checked_add(2)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "MSG size overflow"))
 }
 
 const PLAIN: &str = r#"{"verbose":false,"pedantic":false,"protocol":1}"#;
@@ -301,6 +311,21 @@ fn run(addr: &str) -> io::Result<Checker> {
     c.check("oversized payload is an -ERR", matches!(reply, Frame::Err(_)), true);
 
     Ok(c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn msg_read_allocation_is_bounded_before_network_read() {
+        assert_eq!(checked_msg_wire_len(0).unwrap(), 2);
+        assert_eq!(checked_msg_wire_len(500_000).unwrap(), 500_002);
+        assert_eq!(checked_msg_wire_len(MAX_CONFORMANCE_MSG_BYTES).unwrap(), 1_048_578);
+        for length in [MAX_CONFORMANCE_MSG_BYTES + 1, usize::MAX] {
+            assert_eq!(checked_msg_wire_len(length).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        }
+    }
 }
 
 fn main() -> ExitCode {
