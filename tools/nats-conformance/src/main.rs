@@ -313,21 +313,6 @@ fn run(addr: &str) -> io::Result<Checker> {
     Ok(c)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn msg_read_allocation_is_bounded_before_network_read() {
-        assert_eq!(checked_msg_wire_len(0).unwrap(), 2);
-        assert_eq!(checked_msg_wire_len(500_000).unwrap(), 500_002);
-        assert_eq!(checked_msg_wire_len(MAX_CONFORMANCE_MSG_BYTES).unwrap(), 1_048_578);
-        for length in [MAX_CONFORMANCE_MSG_BYTES + 1, usize::MAX] {
-            assert_eq!(checked_msg_wire_len(length).unwrap_err().kind(), io::ErrorKind::InvalidData);
-        }
-    }
-}
-
 fn main() -> ExitCode {
     let Some(addr) = env::args().nth(1) else {
         eprintln!("usage: nats_conformance HOST:PORT");
@@ -341,6 +326,21 @@ fn main() -> ExitCode {
         Err(e) => {
             eprintln!("nats_conformance {addr}: io error: {e}");
             ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn msg_read_allocation_is_bounded_before_network_read() {
+        assert_eq!(checked_msg_wire_len(0).unwrap(), 2);
+        assert_eq!(checked_msg_wire_len(500_000).unwrap(), 500_002);
+        assert_eq!(checked_msg_wire_len(MAX_CONFORMANCE_MSG_BYTES).unwrap(), 1_048_578);
+        for length in [MAX_CONFORMANCE_MSG_BYTES + 1, usize::MAX] {
+            assert_eq!(checked_msg_wire_len(length).unwrap_err().kind(), io::ErrorKind::InvalidData);
         }
     }
 }
