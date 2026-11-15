@@ -1,3 +1,5 @@
+use namespace nats_core;
+
 // AttoNATS: native AttoLang NATS core server (spec chapter 26 primitives only).
 //
 // Protocol work is AttoLang: line framing, CONNECT/PUB/SUB/UNSUB/PING
