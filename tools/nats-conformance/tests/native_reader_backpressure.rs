@@ -18,8 +18,6 @@ fn native_reader_does_not_park_on_full_error_outbox() {
             "each error must use immediate nonparking admission"
         );
     }
-    assert!(reader.contains("if !(try writech outbox, Bytes.from_string(\\"-ERR input limit"),);
-    assert!(reader.contains("if !(try writech outbox, Bytes.from_string(\\"-ERR protocol error"),);
     assert!(
         reader.contains("outbox.close();"),
         "reader must terminate a saturated client"
