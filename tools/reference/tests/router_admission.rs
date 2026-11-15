@@ -23,11 +23,19 @@ fn model_admission_matches_wire_sid_and_queue_group_guards() {
         assert_eq!(router.subscribe(malformed), Err(ModelError::InvalidAck));
         assert!(router.recipients("orders.created").is_empty());
     }
-    router.subscribe(sub(1, "orders.*", Some("workers"))).unwrap();
+    router
+        .subscribe(sub(1, "orders.*", Some("workers")))
+        .unwrap();
     router.subscribe(sub(2, "orders.created", None)).unwrap();
     assert_eq!(router.recipients("orders.created"), vec![1, 2]);
-    assert_eq!(router.subscribe(sub(3, "orders.created", None)), Err(ModelError::Saturated));
-    assert_eq!(router.subscribe(sub(2, "orders.created", None)), Err(ModelError::InvalidAck));
+    assert_eq!(
+        router.subscribe(sub(3, "orders.created", None)),
+        Err(ModelError::Saturated)
+    );
+    assert_eq!(
+        router.subscribe(sub(2, "orders.created", None)),
+        Err(ModelError::InvalidAck)
+    );
 }
 
 #[test]
