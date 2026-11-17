@@ -25,8 +25,9 @@ fn bindings(source: &str) -> Result<Vec<collection_types::TypedBinding>, Diagnos
 fn closed_record_type_identity_ignores_source_field_order() {
     let values = bindings(
         "let Record a = {z: true, a: 42};\n\
-         let Record b = {a: 42, z: true};"
-    ).unwrap();
+         let Record b = {a: 42, z: true};",
+    )
+    .unwrap();
     assert_eq!(values.len(), 2);
     assert_eq!(values[0].value.ty, values[1].value.ty);
     assert_eq!(
@@ -43,8 +44,12 @@ fn closed_record_type_identity_ignores_source_field_order() {
 #[test]
 fn equivalent_record_permutations_intern_one_static_shape() {
     let mut layouts = LayoutInterner::new();
-    let a = layouts.closed_record(&[named("z", T::Bool), named("a", T::Int)]).unwrap();
-    let b = layouts.closed_record(&[named("a", T::Int), named("z", T::Bool)]).unwrap();
+    let a = layouts
+        .closed_record(&[named("z", T::Bool), named("a", T::Int)])
+        .unwrap();
+    let b = layouts
+        .closed_record(&[named("a", T::Int), named("z", T::Bool)])
+        .unwrap();
     assert_eq!(a.shape_id, b.shape_id);
     assert_eq!(a.source_to_slot, vec![1, 0]);
     assert_eq!(b.source_to_slot, vec![0, 1]);
@@ -59,24 +64,37 @@ fn equivalent_record_permutations_intern_one_static_shape() {
 
 #[test]
 fn quoted_utf8_record_fields_are_static_but_not_struct_identifiers() {
-    let values = bindings(
-        r#"let Record headers = {"content-type": "text/plain", status_code: 200};"#
-    ).unwrap();
-    assert_eq!(values[0].value.ty, T::Record(vec![
-        named("content-type", T::String), named("status_code", T::Int),
-    ]));
+    let values =
+        bindings(r#"let Record headers = {"content-type": "text/plain", status_code: 200};"#)
+            .unwrap();
+    assert_eq!(
+        values[0].value.ty,
+        T::Record(vec![
+            named("content-type", T::String),
+            named("status_code", T::Int),
+        ])
+    );
     let mut registry = LayoutInterner::new();
-    let p = registry.closed_record(&[
-        named("status_code", T::Int),
-        named("content-type", T::String),
-        named("über field", T::Bool),
-    ]).unwrap();
+    let p = registry
+        .closed_record(&[
+            named("status_code", T::Int),
+            named("content-type", T::String),
+            named("über field", T::Bool),
+        ])
+        .unwrap();
     assert_eq!(p.source_to_slot, vec![1, 0, 2]);
-    assert_eq!(registry.shape(p.shape_id).unwrap().slot("content-type"), Some(0));
-    assert_eq!(registry.shape(p.shape_id).unwrap().slot("über field"), Some(2));
-    assert_eq!(registry.nominal_struct("app::Header", &[
-        named("content-type", T::String),
-    ]), Err(Error::InvalidStructField));
+    assert_eq!(
+        registry.shape(p.shape_id).unwrap().slot("content-type"),
+        Some(0)
+    );
+    assert_eq!(
+        registry.shape(p.shape_id).unwrap().slot("über field"),
+        Some(2)
+    );
+    assert_eq!(
+        registry.nominal_struct("app::Header", &[named("content-type", T::String),]),
+        Err(Error::InvalidStructField)
+    );
 }
 
 #[test]
@@ -85,11 +103,18 @@ fn map_and_open_record_do_not_pretend_to_be_fixed_slot_records() {
     assert_eq!(decide_access(&ty, "a"), FieldDecision::StaticSlot(0));
     assert_eq!(decide_access(&ty, "b"), FieldDecision::StaticSlot(1));
     assert_eq!(decide_access(&ty, "absent"), FieldDecision::Missing);
-    assert_eq!(decide_access(&T::OpenRecord, "a"), FieldDecision::CheckOpenShape);
-    assert_eq!(decide_access(
-        &T::Map(Box::new(T::String), Box::new(T::Int)), "a"
-    ), FieldDecision::RuntimeMapKey);
-    assert_eq!(decide_access(&T::Int, "a"), FieldDecision::NotFieldContainer);
+    assert_eq!(
+        decide_access(&T::OpenRecord, "a"),
+        FieldDecision::CheckOpenShape
+    );
+    assert_eq!(
+        decide_access(&T::Map(Box::new(T::String), Box::new(T::Int)), "a"),
+        FieldDecision::RuntimeMapKey
+    );
+    assert_eq!(
+        decide_access(&T::Int, "a"),
+        FieldDecision::NotFieldContainer
+    );
 }
 
 #[test]
@@ -113,28 +138,35 @@ fn nominal_structs_are_distinct_despite_identical_field_types() {
 #[test]
 fn a_nominal_struct_cannot_change_schema_under_the_same_identity() {
     let mut layouts = LayoutInterner::new();
-    layouts.nominal_struct("pkg::Header", &[named("status", T::Int)]).unwrap();
-    assert_eq!(layouts.nominal_struct("pkg::Header", &[
-        named("status", T::Bool),
-    ]), Err(Error::ChangedNominalDefinition));
+    layouts
+        .nominal_struct("pkg::Header", &[named("status", T::Int)])
+        .unwrap();
+    assert_eq!(
+        layouts.nominal_struct("pkg::Header", &[named("status", T::Bool),]),
+        Err(Error::ChangedNominalDefinition)
+    );
     assert_eq!(layouts.len(), 1);
 }
 
 #[test]
 fn duplicates_and_unresolved_types_are_rejected_not_guessed() {
     let mut layouts = LayoutInterner::new();
-    assert_eq!(layouts.closed_record(&[
-        named("a", T::Int), named("a", T::Bool),
-    ]), Err(Error::DuplicateField));
-    assert_eq!(layouts.closed_record(&[
-        named("a", T::Bottom),
-    ]), Err(Error::UnresolvedType));
-    assert_eq!(layouts.closed_record(&[
-        named("rows", T::Array(Box::new(T::OpenRecord))),
-    ]), Err(Error::UnresolvedType));
-    assert_eq!(layouts.closed_record(&[
-        named("tuple", T::AnyTuple),
-    ]), Err(Error::UnresolvedType));
+    assert_eq!(
+        layouts.closed_record(&[named("a", T::Int), named("a", T::Bool),]),
+        Err(Error::DuplicateField)
+    );
+    assert_eq!(
+        layouts.closed_record(&[named("a", T::Bottom),]),
+        Err(Error::UnresolvedType)
+    );
+    assert_eq!(
+        layouts.closed_record(&[named("rows", T::Array(Box::new(T::OpenRecord))),]),
+        Err(Error::UnresolvedType)
+    );
+    assert_eq!(
+        layouts.closed_record(&[named("tuple", T::AnyTuple),]),
+        Err(Error::UnresolvedType)
+    );
     assert!(layouts.is_empty());
 }
 
@@ -152,7 +184,9 @@ fn no_unicode_normalization_or_implicit_case_folding() {
 #[test]
 fn duplicate_bare_and_quoted_labels_fail_at_parser_boundary() {
     assert_eq!(
-        bindings(r#"let Record r = {name: 1, "name": 2};"#).unwrap_err().code,
+        bindings(r#"let Record r = {name: 1, "name": 2};"#)
+            .unwrap_err()
+            .code,
         "E_DUPLICATE"
     );
 }
@@ -163,17 +197,24 @@ fn no_excessive_static_shape_or_field_allocation() {
     let a = registry.closed_record(&[named("id", T::Int)]).unwrap();
     let again = registry.closed_record(&[named("id", T::Int)]).unwrap();
     assert_eq!(a.shape_id, again.shape_id);
-    assert_eq!(registry.closed_record(&[named("other", T::Int)]),
-        Err(Error::TooManyShapes));
+    assert_eq!(
+        registry.closed_record(&[named("other", T::Int)]),
+        Err(Error::TooManyShapes)
+    );
 
     let many: Vec<FieldType> = (0..MAX_STATIC_FIELDS + 1)
-        .map(|i| named(&format!("f{i}"), T::Int)).collect();
-    assert_eq!(LayoutInterner::new().closed_record(&many),
-        Err(Error::TooManyFields));
+        .map(|i| named(&format!("f{i}"), T::Int))
+        .collect();
+    assert_eq!(
+        LayoutInterner::new().closed_record(&many),
+        Err(Error::TooManyFields)
+    );
 
     let huge = "x".repeat(MAX_LAYOUT_NAME_BYTES + 1);
-    assert_eq!(LayoutInterner::new().closed_record(&[named(&huge, T::Int)]),
-        Err(Error::TooManyNameBytes));
+    assert_eq!(
+        LayoutInterner::new().closed_record(&[named(&huge, T::Int)]),
+        Err(Error::TooManyNameBytes)
+    );
 }
 
 #[test]
@@ -184,4 +225,46 @@ fn fixed_slot_plan_is_not_guest_codegen_authorization() {
     let code = "fnc main(): int {let Record r = {name: \"Atto\", age: 3}; return 0;}";
     let err = atto_compiler::compile(code).expect_err("Record guest lowering not yet supported");
     assert_eq!(err.code, "E_UNSUPPORTED");
+}
+
+
+#[test]
+fn existing_declared_scalar_record_guest_constructor_is_field_order_independent() {
+    // Existing `define record Name` is a NOMINAL class lowering, unlike
+    // future structural inline Record. This checks real guest Wasm bytes and
+    // doesn't claim that the host shape interner is wired into emission.
+    const HEAD: &str = "define record Receipt as int id; string status; end\n";
+    let first = format!(
+        "{HEAD}pub fnc main(): int {{
+             val r = Receipt{{id: 7, status: \"ok\"}};
+             return r.id;
+         }}"
+    );
+    let second = format!(
+        "{HEAD}pub fnc main(): int {{
+             val r = Receipt{{status: \"ok\", id: 7}};
+             return r.id;
+         }}"
+    );
+    let a = atto_compiler::compile(&first).expect("declared nominal record guest must compile");
+    let b = atto_compiler::compile(&second).expect("permuted nominal record guest must compile");
+    assert!(a.starts_with(b"\0asm\x01\0\0\0"));
+    assert_eq!(a, b, "equivalent named-record initializer orders should lower to the same guest module");
+}
+
+#[test]
+fn existing_declared_struct_guest_constructor_uses_checked_fixed_fields() {
+    let source = r#"
+        define struct Point as
+            int x;
+            int y;
+        end
+        pub fnc main(): int {
+            val p = Point{y: 2, x: 40};
+            return p.x + p.y;
+        }
+    "#;
+    let bytes = atto_compiler::compile(source).expect("restricted declared Struct uses checked nominal class lowering");
+    assert!(bytes.starts_with(b"\0asm\x01\0\0\0"));
+    assert_eq!(bytes, atto_compiler::compile(source).unwrap());
 }

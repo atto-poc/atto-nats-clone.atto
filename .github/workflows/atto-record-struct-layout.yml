@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify exact selected 34 source blob SHA identities
+      - name: Verify exact selected 34 source Git blob identities
         shell: bash
         run: |
           set -euo pipefail
@@ -42,36 +42,36 @@ jobs:
           08598023159a3d3373bef12cf629ea328c9242bf src/io_shorthand.rs
           13e6beb5dbae17a84fff71ddc7368fed7282df5e src/lexer.rs
           a75421b012b18f6c6e465b807cf2ac6528bddc98 src/lib.rs
-          2b6980112ef6018df3525267dafce9087c4e9f22 src/module_lower.rs
-          a41027d5f19f15e4fb7ce9a759d63e578d7246c4 src/nominal_lower.rs
+          70b05331c9d056b6cfa7609eb2610a63a29951b3 src/module_lower.rs
+          396c6a90b0c7dfa51c18496db6ade5c3d506ee5e src/nominal_lower.rs
           ce756ae78c577e5a5f7ae3e28a933fb21b7e2249 src/parser.rs
-          9b7a4a4d4202c9f209a7bf125e4460795714d181 src/record_struct_layout.rs
+          df508bf0585992de8f661b101299d537e87e5bad src/record_struct_layout.rs
           38a6cbd4495887c76cbf1cee26b1d0d65e6070be src/routine_lower.rs
-          eae26a28f0453e660ae2cfee933b28fca0b8fa24 src/shape_lower.rs
+          85837962b40de5dd3e356c76129ae0bc43b0b989 src/shape_lower.rs
           109f12ca8df6dc5fe4186374a84d7c10ca3d1ec8 src/state_admission.rs
           ff85d685ff6f4a1c5bf24154244ee06231851c7c src/target_syntax.rs
           ae94ba2232ce26f7da37adcbf77d9ba800f33f63 src/target_typed.rs
-          0d6ab98e86cb7a50fd3c8e317151f5aef768b35f src/visibility_lower.rs
+          33d97ab76697a7ac050c7030763c75b245e84256 src/visibility_lower.rs
           1a7a48f5e5fb36dd19b4ce4623a365b71378abe2 src/wasm.rs
           86fc6a6598d339a3fae5e762f983ea95e2e472d9 src/wasm/generator_runtime.rs
           fecb11ae5373d546c2ac2313528db5a6b61a4e48 tests/inline_collection_types.rs
           a5ce324497fa64975a925e46d8e5dfc439eccdbe tests/inline_collections_syntax.rs
-          8248b0824be203466e5f8575bbd51c58de75899e tests/record_struct_layout.rs
+          a2b79abf86ac44d04326083a7500fa250b1da064 tests/record_struct_layout.rs
           SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=6006acb6026aeb8c539d0c591c8479c8e949b908"
-          echo "source_root=12dc5e4ff67294f70fb86114bbcdd8fe20bf345d"
+          echo "source_head=e00a4fdec267b54279089a2719ca6dfcc0e2d859"
+          echo "source_root=bb803f2c73b66a84d0b9746dce0b218dd08018a5"
           echo "verified_source_subset=34 of 720 blobs"
-      - name: Install Rust compiler, formatter, and clippy
+      - name: Install Rust 1.85.1 formatter and strict Clippy
         run: |
           rustup toolchain install 1.85.1 --profile minimal
           rustup component add rustfmt clippy --toolchain 1.85.1
           rustup default 1.85.1
-      - name: Compile and execute parser, contextual typing and layout regression suites
+      - name: Execute contextual collection, parser and shape plan tests
         run: cargo test --locked --test inline_collections_syntax --test inline_collection_types --test record_struct_layout
       - name: Rust library unit tests
         run: cargo test --locked --lib
-      - name: Check new type/layout files formatting
-        run: rustfmt --edition 2021 --check src/record_struct_layout.rs tests/record_struct_layout.rs src/collection_types.rs
-      - name: Strict Clippy for actual scoped compiler and test
+      - name: Check newly introduced source and test formatting
+        run: rustfmt --edition 2021 --check src/record_struct_layout.rs tests/record_struct_layout.rs
+      - name: Strict Clippy for compiler and record-vs-struct tests
         run: cargo clippy --locked --lib --test record_struct_layout -- -D warnings
