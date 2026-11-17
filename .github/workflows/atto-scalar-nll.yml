@@ -1,4 +1,4 @@
-name: Atto scalar NLL actual compiler/guest selected-source CI
+name: Atto audited scalar NLL exact-blob native/Wasm guest CI
 on:
   push:
     branches:
@@ -9,43 +9,82 @@ permissions:
 jobs:
   compiler-guest:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify exact selected source Git blobs
+      - name: Verify all 33 exact source Git blob identities
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git ls-files | grep -v '^.github/' | wc -l | tr -d '[:space:]')" = "29"
-          test "$(git hash-object src/check.rs)" = "d5ca3b793da4c09c6fd8e90e78981e2fd5fcb383"
-          test "$(git hash-object src/check/scalar_lifetime.rs)" = "bfbb2db4d08659de3dc41904fcbcf610f06e4b9e"
-          test "$(git hash-object tests/scalar_nll_selected.mjs)" = "852ee22cfe7f7917f02b1575fe2f4afb4931e5b1"
-          test "$(git hash-object tests/ownership_wasm.mjs)" = "9267469de77bd3fb616de1d6a1ef95ae2e34305c"
+          test "$(git ls-files | grep -v '^.github/' | wc -l | tr -d '[:space:]')" = "33"
+          while read -r sha path; do
+            test -f "$path"
+            test "$(git hash-object "$path")" = "$sha" || { echo "SHA mismatch: $path"; exit 1; }
+          done <<'EXPECTED_SOURCE'
+          387853d3838d48e0c89d77fbecfcd41d53fbd4ca Cargo.lock
+          7bcb27474e87c1f05d6f96acf8a6a6c75ac4bcef Cargo.toml
+          c1bff585a98237e2a0e5166b4f1f42a08e0fe297 docs/SCALAR_NLL_LAST_USE_20261117.md
+          61193ec6fa1a4901647447238775f76a61fb3b85 src/ast.rs
+          443ed2208ffd04f47f4abedaa2622c70b5a06a00 src/bin/attoc.rs
+          93e547b3a3e6d9c71c85fe20d55bc619f1d131ae src/check.rs
+          de2aeca4dc9636bdb39acb4690bc80efd488cb0b src/check/callable_ir.rs
+          62f1d2ae325becc1a75e164d54795d8aefe13014 src/check/direct_lambda.rs
+          58248b23c28486a220f501f5826b59f3edf88499 src/check/generator_lower.rs
+          c568ea9cb79f6f6f05ea722440f7ac2a9cdeeb4f src/check/generator_lower/liveness.rs
+          5929f71e002504016cb5b4aab10601a1fa6948f0 src/check/lambda_types.rs
+          fcae1acb9f6404076791ee0b81b91d4d9dffed2f src/check/scalar_lifetime.rs
+          b9a5b982251315604e90680066bbbbfc49ab1a2a src/diag.rs
+          f223acff454541b1a08e1968ab0f07a4a516910b src/generator_cfg.rs
+          28e20b83c50f3c8926930ec34b567b699371a377 src/generator_frame.rs
+          13e6beb5dbae17a84fff71ddc7368fed7282df5e src/lexer.rs
+          c2b0e3facec7d12a8a5dccf7401bc8ab48ab0427 src/lib.rs
+          b335d392cfecff5de66fd391723cf097c11d4404 src/parser.rs
+          b24fdabe911ca1ce48e5a8d9af5572057d9da6ff src/target_syntax.rs
+          ae94ba2232ce26f7da37adcbf77d9ba800f33f63 src/target_typed.rs
+          0f17b95a5504667d21770f0bb29bd88d4606b2ae src/wasm.rs
+          bbf30945334f11904783f438343e989e78e08e75 src/wasm/generator_runtime.rs
+          46bb3448e42aff6968f94edefeb9150c13f32e48 tests/fixtures/fail/ownership-borrow-nll-live-after-mutation.atto
+          1c45569fa965516443b07d88df64b6c5c1f66dd3 tests/fixtures/fail/ownership-borrow-nll-still-live-at-exclusive-reborrow.atto
+          81e5866a80d660bbe0bc19117a36d7c9177c4b31 tests/fixtures/fail/ownership-borrow-nll-transfer-effect-suffix.atto
+          a4cd0ef37409ef2cee0daae7a75b2b5d3f87d72e tests/fixtures/fail/ownership-borrow-nll-unknown-control-flow-retained.atto
+          738ce19d0d31d56b0058571164a5186232b7e195 tests/fixtures/fail/ownership-borrow-nll-unproved-call-suffix.atto
+          5055a2db7244dd99ede56207da16cf33e0e07d60 tests/fixtures/pass/ownership-borrow-nll-exclusive-transition.atto
+          18f6be5a1ef1e3bffdea5a99369e6eb0662ac333 tests/fixtures/pass/ownership-borrow-nll-last-use.atto
+          81a60326a023048a53e6cccc47632f83707dc92d tests/fixtures/pass/ownership-borrow-nll-pure-suffix.atto
+          b199b68b2955b20c70b6cc7f572bf8dc898fe82c tests/fixtures/pass/ownership-borrow-nll-writer-release.atto
+          31592b1033a16d9d171f41f4fe8ae08d80e3fd64 tests/ownership_wasm.mjs
+          dfbace632adb2d1d6791644f2189a8bcc3fef745 tests/scalar_nll_selected.mjs
+          EXPECTED_SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=a16a6fd1663f3691feaa0abd51423ba892e65286"
-          echo "source_tree=deff8e212cb8e11c28574e7a5a4e07bbd290af0b"
-          echo "carrier_subset=29 individually SHA-verified source blobs"
-      - name: Install pinned Rust and wasm32 target
+          echo "source_head=1149ef21a0a30b8b2d46b381076153760ce186d8"
+          echo "source_tree=785cd8689e9eae1bd43077bd307e2c9498e4ba24"
+          echo "selected_blobs=33 of 423 source blobs"
+      - name: Install Rust 1.85.1 and wasm32 target with formatter and Clippy
         run: |
           rustup toolchain install 1.85.1 --profile minimal --target wasm32-unknown-unknown
+          rustup component add rustfmt clippy --toolchain 1.85.1
           rustup default 1.85.1
       - name: Install Node 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "22"
+      - name: Check new lifetime scanner formatting
+        run: rustfmt --edition 2021 --check src/check/scalar_lifetime.rs
+      - name: Strict scoped native Rust Clippy
+        run: cargo clippy --locked --lib --bin attoc -- -D warnings
       - name: Rust library and lifetime scanner unit tests
         run: cargo test --locked --lib --verbose
-      - name: Native AttoLang compiler build
+      - name: Native AttoLang compiler release build
         run: cargo build --locked --release --bin attoc
-      - name: Genuine standalone wasm32 AttoLang compiler build
+      - name: Genuine standalone wasm32 AttoLang compiler release build
         run: |
           cargo rustc --locked --release --lib --target wasm32-unknown-unknown --crate-type cdylib -- -C link-arg=--max-memory=67108864
           sha256sum target/wasm32-unknown-unknown/release/atto_compiler.wasm
-      - name: Execute real scalar NLL AttoLang guests and compare compiler bytes
+      - name: Execute adversarial scalar NLL guests and compare native/Wasm compiler bytes
         env:
           ATTOC: target/release/attoc
         run: node tests/scalar_nll_selected.mjs
-      - name: Browser Wasm ownership ABI and fail-closed guest erasure
+      - name: Browser wasm32 ownership ABI with zero guest output on rejection
         run: node tests/ownership_wasm.mjs
