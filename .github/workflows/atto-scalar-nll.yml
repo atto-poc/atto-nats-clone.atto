@@ -22,9 +22,10 @@ jobs:
           test "$(git hash-object src/check.rs)" = "d5ca3b793da4c09c6fd8e90e78981e2fd5fcb383"
           test "$(git hash-object src/check/scalar_lifetime.rs)" = "bfbb2db4d08659de3dc41904fcbcf610f06e4b9e"
           test "$(git hash-object tests/scalar_nll_selected.mjs)" = "852ee22cfe7f7917f02b1575fe2f4afb4931e5b1"
+          test "$(git hash-object tests/ownership_wasm.mjs)" = "9267469de77bd3fb616de1d6a1ef95ae2e34305c"
           git fsck --full --strict --no-reflogs
-          echo "source_head=254fde0df8627fa5b5ea2f82d50d398ee03d00a2"
-          echo "source_tree=4d55a03d4883576bc6fc8fb0d8ae34675aedc5de"
+          echo "source_head=a16a6fd1663f3691feaa0abd51423ba892e65286"
+          echo "source_tree=deff8e212cb8e11c28574e7a5a4e07bbd290af0b"
           echo "carrier_subset=29 individually SHA-verified source blobs"
       - name: Install pinned Rust and wasm32 target
         run: |
