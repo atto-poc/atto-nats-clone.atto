@@ -34,14 +34,14 @@ jobs:
           58248b23c28486a220f501f5826b59f3edf88499 src/check/generator_lower.rs
           c568ea9cb79f6f6f05ea722440f7ac2a9cdeeb4f src/check/generator_lower/liveness.rs
           5929f71e002504016cb5b4aab10601a1fa6948f0 src/check/lambda_types.rs
-          1f5c71f1b4e408930b2732b1d83753b3c0d9c58f src/check/scalar_lifetime.rs
+          5346f4bf285ba61817da92add01959877cb0d963 src/check/scalar_lifetime.rs
           b9a5b982251315604e90680066bbbbfc49ab1a2a src/diag.rs
           f223acff454541b1a08e1968ab0f07a4a516910b src/generator_cfg.rs
           28e20b83c50f3c8926930ec34b567b699371a377 src/generator_frame.rs
           13e6beb5dbae17a84fff71ddc7368fed7282df5e src/lexer.rs
           c2b0e3facec7d12a8a5dccf7401bc8ab48ab0427 src/lib.rs
           b335d392cfecff5de66fd391723cf097c11d4404 src/parser.rs
-          b24fdabe911ca1ce48e5a8d9af5572057d9da6ff src/target_syntax.rs
+          454b49e6d6f7877523d8b2ecde89027c1de9aabb src/target_syntax.rs
           ae94ba2232ce26f7da37adcbf77d9ba800f33f63 src/target_typed.rs
           0f17b95a5504667d21770f0bb29bd88d4606b2ae src/wasm.rs
           bbf30945334f11904783f438343e989e78e08e75 src/wasm/generator_runtime.rs
@@ -58,8 +58,8 @@ jobs:
           dfbace632adb2d1d6791644f2189a8bcc3fef745 tests/scalar_nll_selected.mjs
           EXPECTED_SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=c17329158ebc8619866f2f1d539d312317c60349"
-          echo "source_tree=8ad8c56bce5eb2dd97806b89d7e775d8f57b7f71"
+          echo "source_head=a286793f6ab0007efbedd3cd95c64f5d8ea20015"
+          echo "source_tree=c6b5b915469b68a714fa5087cf739cb853755ef2"
           echo "selected_blobs=33 of 423 source blobs"
       - name: Install Rust 1.85.1 and wasm32 target with formatter and Clippy
         run: |
