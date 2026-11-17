@@ -59,11 +59,11 @@ jobs:
           fd7a65f17cb121e78fc73e4be90f4e6a24985901 tests/closed_record_guest.rs
           9312e22bf24d010be139755b356b51cbfea964bd tests/inline_collection_types.rs
           fa31782a936c806e28b52c21def1c6d47d575749 tests/inline_collections_syntax.rs
-          488e333f53f133831400ebd4f7bd0d152b41217f tests/record_struct_layout.rs
+          e6c0196aab728ab89bb6ad07a4e68d6cd69457dc tests/record_struct_layout.rs
           SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=83ce01b38771e83ebd83a475b36d6be858402bf6"
-          echo "source_root=3ce3aac9bb390d60dcbb0b9e4f07451d02b625f7"
+          echo "source_head=29c0a9d64f30bbeb13766e5981ba5df8127c1971"
+          echo "source_root=0591073a38cef6fb37221dd065a3db797bb374f2"
           echo "selected_blobs=37 of 723"
       - name: Install Rust 1.85.1 wasm32 and tools
         run: |
