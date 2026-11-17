@@ -56,11 +56,11 @@ jobs:
           86fc6a6598d339a3fae5e762f983ea95e2e472d9 src/wasm/generator_runtime.rs
           fecb11ae5373d546c2ac2313528db5a6b61a4e48 tests/inline_collection_types.rs
           a5ce324497fa64975a925e46d8e5dfc439eccdbe tests/inline_collections_syntax.rs
-          a2b79abf86ac44d04326083a7500fa250b1da064 tests/record_struct_layout.rs
+          488e333f53f133831400ebd4f7bd0d152b41217f tests/record_struct_layout.rs
           SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=e00a4fdec267b54279089a2719ca6dfcc0e2d859"
-          echo "source_root=bb803f2c73b66a84d0b9746dce0b218dd08018a5"
+          echo "source_head=a824848ae6dff6a53298ce1ee6e4c9c4077d64aa"
+          echo "source_root=024cdb5450512f0bbf2db1bbcbfde883e753c8c2"
           echo "verified_source_subset=34 of 720 blobs"
       - name: Install Rust 1.85.1 formatter and strict Clippy
         run: |
