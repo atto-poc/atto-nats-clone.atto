@@ -34,7 +34,7 @@ jobs:
           58248b23c28486a220f501f5826b59f3edf88499 src/check/generator_lower.rs
           c568ea9cb79f6f6f05ea722440f7ac2a9cdeeb4f src/check/generator_lower/liveness.rs
           5929f71e002504016cb5b4aab10601a1fa6948f0 src/check/lambda_types.rs
-          d1a61a5710569acacbf0a22f9b797b88771e8f63 src/check/scalar_lifetime.rs
+          1ad3ff285fe067e2312347ff8368ebc89cd448c3 src/check/scalar_lifetime.rs
           b9a5b982251315604e90680066bbbbfc49ab1a2a src/diag.rs
           f223acff454541b1a08e1968ab0f07a4a516910b src/generator_cfg.rs
           28e20b83c50f3c8926930ec34b567b699371a377 src/generator_frame.rs
@@ -58,8 +58,8 @@ jobs:
           dfbace632adb2d1d6791644f2189a8bcc3fef745 tests/scalar_nll_selected.mjs
           EXPECTED_SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=4e74bee8419adabca4b8cd8996362a58f273728c"
-          echo "source_tree=34113f163c22c00df6e42ec4b6ffcff171a810b4"
+          echo "source_head=b837cdf2e7657bb561c04019c1ea261047079974"
+          echo "source_tree=54bfffb2458c0dfa5fd8f89affa0ad29887a356f"
           echo "selected_blobs=33 of 423 source blobs"
       - name: Install Rust 1.85.1 and wasm32 target with formatter and Clippy
         run: |
