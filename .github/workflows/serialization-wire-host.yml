@@ -1,0 +1,34 @@
+name: Atto serialization exact-tree host reference
+on:
+  push:
+    branches:
+      - ci/serialization-wire-20261117
+permissions:
+  contents: read
+jobs:
+  host-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout private carrier only
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate whole mirrored source Git tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse 'HEAD:serialization-source')" = "514d0050cf793393ec04e154fdc6e7cda68d53f4"
+          test "$(git ls-tree -r --name-only HEAD:serialization-source | wc -l | tr -d ' ')" = "7"
+          git fsck --full --strict
+      - name: Python host-reference tests
+        working-directory: serialization-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -m compileall -q reference tests
+          python3 -m unittest discover -s tests -v 2>&1 | tee /tmp/serialization-test-evidence.log
+          grep -Eq '^Ran ([1-9][0-9]*) tests' /tmp/serialization-test-evidence.log
+          grep -Eq '^OK$' /tmp/serialization-test-evidence.log
+          printf '%s\n' 'SOURCE_COMMIT=086b71292a1796a7d659ab2a2248e85f19671f29' 'SOURCE_TREE=514d0050cf793393ec04e154fdc6e7cda68d53f4' >> "$GITHUB_STEP_SUMMARY"
