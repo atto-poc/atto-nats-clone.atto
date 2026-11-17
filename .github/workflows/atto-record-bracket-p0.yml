@@ -55,16 +55,16 @@ jobs:
           33d97ab76697a7ac050c7030763c75b245e84256 src/visibility_lower.rs
           1a7a48f5e5fb36dd19b4ce4623a365b71378abe2 src/wasm.rs
           86fc6a6598d339a3fae5e762f983ea95e2e472d9 src/wasm/generator_runtime.rs
-          3a7c31e594a2ea1cd77f11181f93f598fcbe11f1 tests/closed_record_guest.mjs
-          ae25bba3188445d6b2fb35a452da339083059b11 tests/closed_record_guest.rs
+          185066df35fd9464e32ced335631def56ad77bde tests/closed_record_guest.mjs
+          9470309a403dedf5851820c47aea25a56e4b232d tests/closed_record_guest.rs
           9312e22bf24d010be139755b356b51cbfea964bd tests/inline_collection_types.rs
           fa31782a936c806e28b52c21def1c6d47d575749 tests/inline_collections_syntax.rs
           ad44c675ff99e61e639a6306aa85319bbecb64c9 tests/record_bracket_p0.rs
           e6c0196aab728ab89bb6ad07a4e68d6cd69457dc tests/record_struct_layout.rs
           SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=74a900a50d06468feb3d0a97907b9bd4cf2989f2"
-          echo "source_root=6da0e097ab1d4fa4ff46e7bc3517059c0b6fffac"
+          echo "source_head=938515da9e0dfb833ee9bd42a3355fca24987df9"
+          echo "source_root=1ba95dd94c8d28887bde5bebc866a0bf4fe36907"
           echo "selected_blobs=38 of 724"
       - name: Install Rust 1.85.1 wasm32 and tools
         run: |
