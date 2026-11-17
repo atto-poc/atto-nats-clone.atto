@@ -1,65 +1,52 @@
-# AttoNATS
+# AttoLang canonical borrow checker (Rust)
 
-## Native AttoLang NATS core server, 2026-11-13 (current)
+This repository hosts the **shared ownership verification core** for AttoLang. The language contract is canonical, but the fast compiler implementation remains local to each backend: Java/GraalVM, .NET/C#, LLVM/C++, Wasm, and Cranelift/Rust. Forge and the remaining oreslang-source.* compilers are additional conformance targets.
 
-`src/server.atto` is a NATS core server written entirely in AttoLang:
+## Hybrid compiler architecture
 
-- protocol parsing, subject wildcards, queue groups, request-reply and `MSG` encoding are all AttoLang code;
-- one router task owns all subscriptions;
-- each connection is split into a reader task and a coalescing writer task.
+Compiler-local type inference, ownership state changes and CFG construction can happen **in the same pass**. Repeated serialization, re-parsing and an external Rust process per function are not required. The shared Rust checker is used for independent proof, complex or unknown flows, and differential conformance; only equivalence-proven local fast paths may bypass its per-function invocation. When a local and canonical result disagree, fail closed.
 
-It passes **31/31** black-box checks in `tools/nats-conformance`, the same checks the official `nats-server` passes. Throughput on the Java backend is far below the 70% target (about 0.4% for fan-out, about 17% for request-reply round trips). LLVM and .NET cannot compile it yet. Evidence, commands and causes: [docs/NATIVE_ATTO_SERVER_2026_11_13.md](docs/NATIVE_ATTO_SERVER_2026_11_13.md).
+See [hybrid integration design](docs/HYBRID_COMPILER_INTEGRATION.md).
 
-The older sections below describe the earlier staged design; its Rust reference oracle is not part of the native server.
+## Experimental Polonius-inspired oracle
 
-AttoLang-first, single-repository implementation of a NATS Core + JetStream-compatible broker.
+The standalone `polonius_facts_v1` module adds bounded, point-sensitive loan fact propagation and branch-local liveness, inspired by Rust's Polonius Alpha. Its experimental `analyze_with_inferred_liveness` API derives branch-local lifetime facts backwards from typed-MIR use records, including a positive `Some(return)` / `None(insert, retry)` regression; it still cannot authenticate those source facts. The optional `mir_lifetime_census_v1` bridge compares independent expected/observed typed-MIR event manifests, reconstructs CFG/loan facts, and restricts SSA phi transfers to edge-split points. This checks submitted inventories only; it is **not** source or emitted-code authentication, complete SSA definition checking, or production codegen authority. It does **not** implement full Polonius Alpha, authenticate typed-MIR facts, or permit production V0/cyclic validation to be skipped. See [design and safety limits](docs/POLONIUS_LOAN_FACTS_V1.md).
 
-**Current status:** implementation foundation. Not production ready, not yet certified protocol-compatible, and not yet compiler/guest-verified. This is not an upstream NATS distribution.
+## Current implementation
 
-The full project — application `.atto` source, Rust-only independent test oracle, integration fixtures, tests, CI, deployment, benchmarks and architecture — lives in this repository. The compiler is a pinned upstream dependency from [ores-truffle-oreslang](https://github.com/ores-truffle-oreslang).
+`actor_arena_ref32_v1` models nonzero 32-bit arena-relative offsets, per-actor/arena/generation identity, allocation extents and alignment, overflow-denial, and stale-retirement rejection. Its independent Rust tests are **model-only**: there is no actual native heap, pointer, physical shared-memory guard, compiler lowering, or quiescence proof in this module. Backend integrations must retain arena/domain/generation metadata outside the 32-bit guest offset, verify each access, and separately enforce loan and physical-retirement rules.
 
-## Architectural rules
 
-- All mutable broker/consumer/stream/cluster state lives inside actor `state { ... }`.
-- A **non-suspending critical method** is the only mutation entrypoint; read-only snapshots do not escape borrows.
-- Absolutely no `await`, blocking filesystem call or network call while a critical state loan is held.
-- Actor turns own ordering; async tasks own network/disk/replication I/O; all mailboxes and in-flight tasks are bounded.
-- Core publish/subscribe is transient. JetStream PubAck means the configured durability/replication commit gate has passed.
-- A stream has one authoritative sequence order. Shards/partitions are separate streams with explicit mapping.
-- Never acknowledge a replicated append without quorum. Reject stale terms and generations.
-- Host adapters carry bytes and capabilities only; protocol and broker semantics belong in `.atto`.
-- No Python. Independent Rust and Java reference tooling is isolated from native Atto broker code.
-- Source-only tests are NOT evidence of compiler, guest, AOT or clustered runtime behavior.
+`src/lib.rs` implements a deterministic, bounded **V0 CFG ownership oracle** with move/copy/drop, shared/exclusive loans, task capture Copy and Send distinctions, conservative suspension and actor-hop fences, branch joins, and exit cleanup-order proposals. It is intentionally not a complete compiler or actor lifetime checker.
 
-## Repository map
-
-`src/` — AttoLang actor-oriented implementation foundation and interfaces.
-`tools/reference/` — independent Rust parser, subject, WAL, routing model **and a new standalone Core NATS TCP reference server** (`core_reference_server`); neither is an Atto guest.
-`tools/byte-transport/` — one-process, multi-session **opaque** TCP/stdio host adapter, no NATS logic.
-`tools/tcp-interop/` — Rust wire acceptance clients (single and two-client modes).
-`tools/guest-gate/` — executable guest admission and SHA-256 receipt checker.
-`tests/` — protocol fixtures and negative/fault acceptance requirements.
-`docs/` — protocol boundaries, architecture, durability, roadmap and exact-head evidence criteria.
-`deploy/` — example single-node and 3-node configuration (not publicly deployable by default).
-`.github/workflows/` — runnable Rust-only checks and separately gated guest checks.
-
-## Independent reference baselines (NOT native Atto)
+`cyclic_v1` reconciles the field-sensitive loop analysis from PR #2 without
+replacing V0 or its typed-MIR/shadow contracts. It supports nominal field
+projections, MAY/MUST joins, checked move/reinitialization loops, compatible
+readers and exclusive writes through live loans. Preflight graph limits,
+deduplicated work queues, charged analysis work and retained-state limits bound
+the checker. This model has **no destructor cleanup plan or complete MIR
+inventory wrapper** yet; a successful report cannot authorize lowering a V0
+program that V0 rejects. See [cyclic model boundaries](docs/ARCHITECTURE.md).
 
 ```sh
-cargo test --manifest-path tools/reference/Cargo.toml --locked --all-targets
-cargo run --release --manifest-path tools/reference/Cargo.toml --bin core_reference_server -- 127.0.0.1:4222
-bash ci/reference-router-benchmark.sh 5000
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --all-targets --locked
+cargo test --all-targets --locked --release
 ```
 
-The Rust Core TCP reference is loopback-only, volatile and unauthenticated, with bounded admission and queues. Java currently implements only the independent routing model, not a TCP broker. The real two-client Rust integration tests run against the Rust reference executable and do **not** prove actual Atto guest behavior. The Java-versus-Rust routing workload is model-only, not network throughput.
+No external Rust dependencies are required. The reconciled baseline has executed local Rust tests; see [integration evidence and remaining work](docs/INTEGRATION_BASELINE.md). These are library/model tests, **not guest compiler certification**. The crate does not parse .atto, verify type trait/layout provenance, prove pinned continuations, or integrate into production backend code generation. V0/MIR V1 still reject cyclic CFGs. Do not promote host-only assertions to guest compiler certification.
 
-## Working sequence
+V0 preflights a cumulative 100,000-operation limit as well as per-block and
+edge limits, before semantic scanning or shadow publication. MIR uses the same
+cumulative limit. Boundary tests admit exactly 100,000 operations and reject
+100,001. An independent straight-line specification checks both solvers against
+all 66,430 sequences of zero through five operations over nine read/write,
+loan, drop and suspension operations. This exhausts that finite subset only;
+it does not certify arbitrary loops, projections, compiler adapters or guests.
 
-1. Execute the upstream real compiler against `src/` and fix all language compatibility issues **while retaining** `state{}` and `critical`.
-2. Build a real guest executable implementing the binary **multiplexed stdin/stdout** envelope and Atto actor-owned NATS connection routing; the Rust transport moves opaque bytes only. The upstream runtime still lacks a demonstrated native raw-byte server socket.
-3. Pass Rust single-client and **two independent client** NATS wire probes against the actual Atto guest. Then run official NATS clients for wildcards, queue groups, and request/reply.
-4. Implement file-backed WAL/recovery, JetStream API services, durable consumer ACK and redelivery semantics.
-5. Implement a real three-node Raft quorum, placement/shard migration and crash/chaos tests.
-6. Add hardened auth/TLS/accounts, budgets, monitoring, release and stress/soak evidence.
+V0 now also distinguishes actor-owned mailbox moves and Copy+Send snapshots from explicit immutable publication and runtime-owned guarded promotion. A three-phase actor-mail transaction (`ActorSendPrepare`, `ActorSendCommit`, `ActorSendAbort`) models exclusive pending-owner escrow and sender rollback across CFG paths; it does **not** implement actual mailbox admission or runtime cancellation fencing. These are **static ownership handoff preflights**, not shared memory access grants or proof of actual per-actor heap placement. See [actor/shared ownership boundaries](docs/ACTOR_SHARED_OWNERSHIP_BOUNDARIES_V1.md) and [the dedicated negative tests](tests/actor_shared_boundaries_v1.rs).
 
-See [docs/roadmap.md](docs/roadmap.md) for the precise acceptance gates.
+`mir_v1::verify_mir_with_shadow_v0` validates the full operation inventory and input budgets before canonical verification, and publishes observations only after the entire CFG succeeds. Native compiler adapters remain responsible for independently deriving the complete typed inventory.
+
+Related work: [AttoLang shared conformance](https://github.com/ores-truffle-oreslang/oreslang-platform-conformance/pull/646) and [broader Rust static analysis](https://github.com/ores-truffle-oreslang/oreslang-static-analysis.rs).
