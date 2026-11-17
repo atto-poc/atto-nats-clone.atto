@@ -1,8 +1,8 @@
-name: Atto closed Record fixed-slot real Wasm admission
+name: Atto typed Record bracket and dot fields - real Wasm
 on:
   push:
     branches:
-      - ci/closed-record-fixed-wasm-20261117
+      - ci/atto-record-bracket-typed-20261117
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,13 +28,13 @@ jobs:
           827c96066b9268b3df36f82659dd5d5b421e8a93 src/any_type_lower.rs
           f65edb998fc5a9d401c6b6cf8b1136e5afd07b2a src/ast.rs
           443ed2208ffd04f47f4abedaa2622c70b5a06a00 src/bin/attoc.rs
-          f4f5ac809db3e47d24a4a5bdc95df6419b5a1dbe src/check.rs
+          54d7026f9566f184e0914e4e7778d2a1c735c88d src/check.rs
           de2aeca4dc9636bdb39acb4690bc80efd488cb0b src/check/callable_ir.rs
           69cd0663cf5b2d1c3ad2e3ee9c0f881c19d2db65 src/check/direct_lambda.rs
           58248b23c28486a220f501f5826b59f3edf88499 src/check/generator_lower.rs
           d14fd3108955435c4c176d9aa605a4b8f7b88236 src/check/generator_lower/liveness.rs
           be35793bf378e59c9f48a22829205fe7df960b0b src/check/lambda_types.rs
-          986127ae1734f45cf83a73a987541c9adfccdbbe src/closed_record_guest.rs
+          53fab8c4f898948cc5992d912b24626513d4aad2 src/closed_record_guest.rs
           545293a66807b1d9b2456add68e0025af267159c src/collection_types.rs
           60bc6cfc0cee7bafc204cef7e648d5970d2582a6 src/detached_io.rs
           b9a5b982251315604e90680066bbbbfc49ab1a2a src/diag.rs
@@ -55,15 +55,15 @@ jobs:
           33d97ab76697a7ac050c7030763c75b245e84256 src/visibility_lower.rs
           1a7a48f5e5fb36dd19b4ce4623a365b71378abe2 src/wasm.rs
           86fc6a6598d339a3fae5e762f983ea95e2e472d9 src/wasm/generator_runtime.rs
-          310cb53a74ed9288b4e844613cc80285626fc69b tests/closed_record_guest.mjs
-          95aed17c07a2ee2f4c077291f77afaf2e785ffc8 tests/closed_record_guest.rs
+          b7ffbd9a4418e11a765dce776565b353fe14b594 tests/closed_record_guest.mjs
+          4c074e54314be48bd0492e61d5e7b1cdf032ebe1 tests/closed_record_guest.rs
           9312e22bf24d010be139755b356b51cbfea964bd tests/inline_collection_types.rs
           fa31782a936c806e28b52c21def1c6d47d575749 tests/inline_collections_syntax.rs
           e6c0196aab728ab89bb6ad07a4e68d6cd69457dc tests/record_struct_layout.rs
           SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=3ae773d5b7c666b8bf683c5fd4e5914917113b35"
-          echo "source_root=8b1bc50d1d99a6126500feeeaa9f6a32b65b120b"
+          echo "source_head=0df7918d55da0fd3fd6d47e9f340b763e2b008cb"
+          echo "source_root=ea36119bf91870a4f5be43074180c6c2bca5b561"
           echo "selected_blobs=37 of 723"
       - name: Install Rust 1.85.1 wasm32 and tools
         run: |
