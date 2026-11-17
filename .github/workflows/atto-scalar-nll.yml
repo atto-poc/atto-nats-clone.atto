@@ -1,0 +1,50 @@
+name: Atto scalar NLL actual compiler/guest selected-source CI
+on:
+  push:
+    branches:
+      - ci/atto-browser-scalar-nll-20261117
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compiler-guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify exact selected source Git blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git ls-files | grep -v '^.github/' | wc -l | tr -d '[:space:]')" = "29"
+          test "$(git hash-object src/check.rs)" = "d5ca3b793da4c09c6fd8e90e78981e2fd5fcb383"
+          test "$(git hash-object src/check/scalar_lifetime.rs)" = "bfbb2db4d08659de3dc41904fcbcf610f06e4b9e"
+          test "$(git hash-object tests/scalar_nll_selected.mjs)" = "852ee22cfe7f7917f02b1575fe2f4afb4931e5b1"
+          git fsck --full --strict --no-reflogs
+          echo "source_head=254fde0df8627fa5b5ea2f82d50d398ee03d00a2"
+          echo "source_tree=4d55a03d4883576bc6fc8fb0d8ae34675aedc5de"
+          echo "carrier_subset=29 individually SHA-verified source blobs"
+      - name: Install pinned Rust and wasm32 target
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --target wasm32-unknown-unknown
+          rustup default 1.85.1
+      - name: Install Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Rust library and lifetime scanner unit tests
+        run: cargo test --locked --lib --verbose
+      - name: Native AttoLang compiler build
+        run: cargo build --locked --release --bin attoc
+      - name: Genuine standalone wasm32 AttoLang compiler build
+        run: |
+          cargo rustc --locked --release --lib --target wasm32-unknown-unknown --crate-type cdylib -- -C link-arg=--max-memory=67108864
+          sha256sum target/wasm32-unknown-unknown/release/atto_compiler.wasm
+      - name: Execute real scalar NLL AttoLang guests and compare compiler bytes
+        env:
+          ATTOC: target/release/attoc
+        run: node tests/scalar_nll_selected.mjs
+      - name: Browser Wasm ownership ABI and fail-closed guest erasure
+        run: node tests/ownership_wasm.mjs
