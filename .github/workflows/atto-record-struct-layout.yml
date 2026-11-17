@@ -25,31 +25,31 @@ jobs:
           done <<'SOURCE'
           387853d3838d48e0c89d77fbecfcd41d53fbd4ca Cargo.lock
           7bcb27474e87c1f05d6f96acf8a6a6c75ac4bcef Cargo.toml
-          b170ae743ce4883d2e0fbd637b8aef674e764cf9 src/any_type_lower.rs
+          827c96066b9268b3df36f82659dd5d5b421e8a93 src/any_type_lower.rs
           403fe3f5e3a7c677f944cc6d7ac9e668a91eac4f src/ast.rs
           443ed2208ffd04f47f4abedaa2622c70b5a06a00 src/bin/attoc.rs
-          97482f7450d8b8ac9a28bb17fb257c8ac029da83 src/check.rs
+          a732f7aa131031ba93ea6350014c333aa29fa3f4 src/check.rs
           de2aeca4dc9636bdb39acb4690bc80efd488cb0b src/check/callable_ir.rs
           277103dce734c3638c72038041c3373edc3f1021 src/check/direct_lambda.rs
           58248b23c28486a220f501f5826b59f3edf88499 src/check/generator_lower.rs
           d14fd3108955435c4c176d9aa605a4b8f7b88236 src/check/generator_lower/liveness.rs
           be35793bf378e59c9f48a22829205fe7df960b0b src/check/lambda_types.rs
-          7a8ec0c7d1a2e0c01f06b9aecddb635d1eb31742 src/collection_types.rs
+          47fbd9b8c746023911e0bd3791d1ae7813bab4f9 src/collection_types.rs
           60bc6cfc0cee7bafc204cef7e648d5970d2582a6 src/detached_io.rs
           b9a5b982251315604e90680066bbbbfc49ab1a2a src/diag.rs
           8d95753c2a759cb0ccc7245a761f4ab558ccb6ff src/generator_cfg.rs
           28e20b83c50f3c8926930ec34b567b699371a377 src/generator_frame.rs
-          08598023159a3d3373bef12cf629ea328c9242bf src/io_shorthand.rs
+          77775e15f0404efb893e91ed515dea9f820c78ca src/io_shorthand.rs
           13e6beb5dbae17a84fff71ddc7368fed7282df5e src/lexer.rs
           a75421b012b18f6c6e465b807cf2ac6528bddc98 src/lib.rs
           70b05331c9d056b6cfa7609eb2610a63a29951b3 src/module_lower.rs
-          396c6a90b0c7dfa51c18496db6ade5c3d506ee5e src/nominal_lower.rs
+          68094f8a30ae5b85c8330f9c9adf3087098bc24b src/nominal_lower.rs
           ce756ae78c577e5a5f7ae3e28a933fb21b7e2249 src/parser.rs
           df508bf0585992de8f661b101299d537e87e5bad src/record_struct_layout.rs
-          38a6cbd4495887c76cbf1cee26b1d0d65e6070be src/routine_lower.rs
+          97619256b73743cd1768380b5a8f1021bf316fb3 src/routine_lower.rs
           85837962b40de5dd3e356c76129ae0bc43b0b989 src/shape_lower.rs
           109f12ca8df6dc5fe4186374a84d7c10ca3d1ec8 src/state_admission.rs
-          ff85d685ff6f4a1c5bf24154244ee06231851c7c src/target_syntax.rs
+          0ccf8ccb0ac871aba3cfdecf967fc170abe38471 src/target_syntax.rs
           ae94ba2232ce26f7da37adcbf77d9ba800f33f63 src/target_typed.rs
           33d97ab76697a7ac050c7030763c75b245e84256 src/visibility_lower.rs
           1a7a48f5e5fb36dd19b4ce4623a365b71378abe2 src/wasm.rs
@@ -59,8 +59,8 @@ jobs:
           488e333f53f133831400ebd4f7bd0d152b41217f tests/record_struct_layout.rs
           SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=a824848ae6dff6a53298ce1ee6e4c9c4077d64aa"
-          echo "source_root=024cdb5450512f0bbf2db1bbcbfde883e753c8c2"
+          echo "source_head=2dd9f15672de8944b8984294b8ae8ec4f7685205"
+          echo "source_root=935c8dcf96211c5aaa210664936dc9409998bd3a"
           echo "verified_source_subset=34 of 720 blobs"
       - name: Install Rust 1.85.1 formatter and strict Clippy
         run: |
