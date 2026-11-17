@@ -1,0 +1,41 @@
+name: Carrier-only rustfmt helper (no cross-repo credentials)
+on:
+  push:
+    branches:
+      - ci-format/borrow-checker-pr30-*
+permissions:
+  contents: write
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 1
+          persist-credentials: true
+      - name: Verify immutable source blob identities
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object src/lib.rs)" = a503ecb22f5ddcb20fee5ea7e263ba51e1b5b3b8
+          test "$(git hash-object src/master_dual_v1.rs)" = ce8f3c54a785e767e5b3909ebc9b2f955d517491
+          test "$(git hash-object src/master_evidence_v1.rs)" = d223ffe55c78c6473b5552b8b7791bb14b25bc12
+          test "$(git hash-object tests/master_attested_dual_v1.rs)" = 291474119b390f7e866288eb9e694ede16245b53
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: "1.99.1"
+          components: rustfmt
+      - name: Format and commit only new Rust files on isolated carrier branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all
+          git status --short
+          git add src/lib.rs src/master_dual_v1.rs src/master_evidence_v1.rs tests/master_attested_dual_v1.rs
+          if git diff --cached --quiet; then
+            echo FORMAT_NO_CHANGES=1
+          else
+            git -c user.name="Carrier formatter" -c user.email="actions@users.noreply.github.com" commit -m "ci: pinned rustfmt on carrier helper only"
+            git push origin HEAD:refs/heads/ci-format/borrow-checker-pr30-pr31
+          fi
