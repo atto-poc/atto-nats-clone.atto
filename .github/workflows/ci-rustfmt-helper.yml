@@ -1,0 +1,39 @@
+name: Carrier-only rustfmt helper (no cross-repo credentials)
+on:
+  push:
+    branches:
+      - ci-format/borrow-checker-pr30-*
+permissions:
+  contents: write
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 1
+          persist-credentials: true
+      - name: Verify mirrored original Git tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = 23cc42d516e0063d0c0cbd6c71e5a5033f61866e
+          git status --porcelain
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: "1.99.1"
+          components: rustfmt
+      - name: Format and commit only the new Rust files on carrier helper branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all
+          git status --short
+          git add src/lib.rs src/ownership_bang_v1.rs tests/ownership_bang_v1.rs tests/ownership_bang_adversarial_v1.rs
+          if git diff --cached --quiet; then
+            echo FORMAT_NO_CHANGES=1
+          else
+            git -c user.name="Carrier formatting check" -c user.email="actions@users.noreply.github.com" commit -m "ci: apply pinned rustfmt to PR30 files on carrier helper only"
+            git push origin HEAD:refs/heads/ci-format/borrow-checker-pr30-55e9d147
+          fi
