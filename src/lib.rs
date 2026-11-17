@@ -7,12 +7,32 @@
 //! rejected with a diagnostic and never produces an artifact. See README.md.
 
 pub mod ast;
+pub mod collection_types;
+/// Host-only canonical Record and nominal Struct static-slot layout plans.
+/// No guest ABI, allocation or Struct parsing is enabled by this module.
+pub mod record_struct_layout;
 pub mod check;
 pub mod diag;
 pub mod generator_cfg;
 pub mod generator_frame;
 pub mod lexer;
+pub mod io_shorthand;
+pub mod detached_io;
 pub mod parser;
+/// Checked single-source module functions; external imports remain unlinked.
+pub mod module_lower;
+/// Fail-closed monomorphic scalar Any specialization; no dynamic Any ABI.
+pub mod any_type_lower;
+/// Source-local scalar products use the checked class/constructor guest ABI.
+pub mod shape_lower;
+/// Checked source-local trait and class composition.
+pub mod nominal_lower;
+/// Explicitly unlinked foreign prototypes and source-only exports.
+pub mod visibility_lower;
+/// Direct routine-only and statically specialized named callbacks.
+pub mod routine_lower;
+/// Bounded reference scheduler gate; not yet wired to guest Wasm execution.
+pub mod state_admission;
 pub mod target_syntax;
 pub mod target_typed;
 pub mod wasm;
@@ -32,7 +52,30 @@ pub fn compile(source: &str) -> Result<Vec<u8>, Diagnostic> {
             format!("source exceeds {SOURCE_CAP} UTF-8 bytes"),
         ));
     }
-    let toks = lexer::lex(source)?;
+    let mut visibility = visibility_lower::lower(lexer::lex(source)?)?;
+    let toks = any_type_lower::lower(routine_lower::lower(shape_lower::lower(nominal_lower::lower(module_lower::lower(visibility.tokens)?)?)?)?)?;
+    // Detached tasks require ownership, completion callbacks and supervisor
+    // error routing. Parse-check early; NEVER execute them as synchronous I/O.
+    if let Some(detached) = detached_io::inspect(&toks)?.first() {
+        return Err(Diagnostic::new(detached.pos, "E_UNSUPPORTED",
+            "supervised do readch/writech syntax recognized, but detached I/O scheduling and completion callbacks are not implemented"));
+    }
+    // The browser guest already has a typed stdio.print output import.
+    // Permit the exact stdio.out << value statement form to lower through
+    // that existing checked path. All other channels, streams, read
+    // directions and select registrations fail closed until implemented.
+    for io in io_shorthand::inspect(&toks)? {
+        if io.source_or_sink == "stdio.out"
+            && io.direction == io_shorthand::Direction::Write
+            && io.context == io_shorthand::Context::Standalone
+            && io.mode == io_shorthand::Mode::Direct
+            && !io.read_binder_on_left
+        {
+            continue;
+        }
+        return Err(Diagnostic::new(io.pos, "E_UNSUPPORTED",
+            "I/O direction shorthand recognized, but this capability is not supported by the browser compiler; only standalone stdio.out writes are executable"));
+    }
     // Detect target declarations at any file-scope position, not only at
     // source byte zero. Ignore comments/strings (the lexer already tokenizes
     // them) and ignore nested brace bodies so a string or local expression
@@ -55,19 +98,37 @@ pub fn compile(source: &str) -> Result<Vec<u8>, Diagnostic> {
             _ => {}
         }
     }
-    if target {
+    let program = if target {
         let headers = target_syntax::parse_target_declarations(&toks)?;
-        // Type the declared method signatures without handing unlinked actor
-        // declarations to the executable check / Wasm backend.
-        let typed = target_typed::lower_target_signatures(&headers)?;
-        let actor_ast = target_typed::build_actor_program(&headers, &typed);
-        check::check_target_actor_interface(&actor_ast)?;
-        return Err(Diagnostic::new(toks[0].pos, "E_UNSUPPORTED",
-            "namespace-scoped actor declarations and mtd methods are syntax-only, not browser-lowered"));
-    }
-    let program = parser::Parser::new(toks).parse_program()?;
+        if !headers.classes.is_empty() {
+            // Out-of-line *immutable class* mtd is executable: translate the
+            // receiver headers into equivalent in-class method tokens, then
+            // reuse the full production parser, checker and guest Wasm emitter.
+            // Namespace, imports, actor receivers and mutable-self are gated
+            // inside the lowering helper, never silently compiled as classes.
+            let lowered = target_syntax::lower_class_receivers(&toks, &headers)?;
+            parser::Parser::new(lowered).parse_program()?
+        } else {
+            // Actor mtd stays strictly syntax/type preflight only. An ActorRef
+            // must never acquire unverified synchronous method dispatch.
+            let typed = target_typed::lower_target_signatures(&headers)?;
+            let actor_ast = target_typed::build_actor_program(&headers, &typed);
+            check::check_target_actor_interface(&actor_ast)?;
+            return Err(Diagnostic::new(toks[0].pos, "E_UNSUPPORTED",
+                "namespace-scoped actor declarations and mtd methods are syntax-only, not browser-lowered"));
+        }
+    } else {
+        parser::Parser::new(toks).parse_program()?
+    };
+    // Validate exports against the parsed top-level symbol table, never a
+    // lexical occurrence inside a class, nested method or foreign prototype.
+    visibility_lower::resolve_exports(&mut visibility.exports, &program)?;
+    // Contextual literal typing is checked before executable scalar lowering.
+    // It never grants a guest allocation; unsupported values remain rejected.
+    let _collection_ir = collection_types::analyze(&program)?;
     let typed = check::check(&program)?;
-    let bytes = wasm::emit(&typed);
+    let mut bytes = wasm::emit(&typed);
+    visibility_lower::metadata(&mut bytes, &visibility.exports);
     if bytes.len() > wasm::MAX_OUTPUT {
         return Err(Diagnostic::new(
             Pos { line: 1, col: 1 },
@@ -163,7 +224,9 @@ mod abi {
                 );
             }
             // SAFETY: single-threaded wasm; the host wrote `length` bytes before calling.
-            let input: &[u8] = unsafe { &(*std::ptr::addr_of!(INPUT))[..length as usize] };
+            let input: &[u8] = unsafe {
+                std::slice::from_raw_parts(std::ptr::addr_of!(INPUT).cast::<u8>(), length as usize)
+            };
             let source = match std::str::from_utf8(input) {
                 Ok(s) => s,
                 Err(_) => {
