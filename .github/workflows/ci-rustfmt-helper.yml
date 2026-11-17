@@ -18,7 +18,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = 23cc42d516e0063d0c0cbd6c71e5a5033f61866e
+          test "$(git hash-object src/lib.rs)" = cb87c369bd4637c359889238b57be631be71b89e
+          test "$(git hash-object src/ownership_bang_v1.rs)" = fd365b776d7e7717fb55cffad54c8ef150aa949d
+          test "$(git hash-object tests/ownership_bang_v1.rs)" = 204db9e070019e7042dddd7f14598a50e1fecf93
+          test "$(git hash-object tests/ownership_bang_adversarial_v1.rs)" = e869d60f877c7551fcc7bc1011dfc03a65e517e3
           git status --porcelain
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
