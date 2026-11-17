@@ -8,16 +8,16 @@
 //! it does not silently broaden this API's cleanup or MIR proof contract.
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod actor_arena_ref32_v1;
+pub mod actor_state_guard_v1;
+pub mod actor_state_runtime_v1;
+
 pub type OwnerId = u32;
 pub type LoanId = u32;
 pub type BlockId = u32;
 pub type SharedRegionId = u32;
 /// Compiler-local identity of one in-flight mailbox handoff, not a runtime grant.
 pub type SendTicketId = u32;
-/// Compiler-derived sealed actor-state identity; not a runtime access capability.
-pub type ActorStateId = u32;
-/// Lexical critical callback identity, unique per typed function.
-pub type CriticalScopeId = u32;
 
 const MAX_OWNERS: usize = 64;
 const MAX_LOANS: usize = 1024;
@@ -61,9 +61,24 @@ pub enum Op {
         loan: LoanId,
         kind: BorrowKind,
     },
+    /// Access only through a live loan, not through an outstanding owner alias.
+    ReadThrough {
+        owner: OwnerId,
+        loan: LoanId,
+    },
     WriteThrough {
         owner: OwnerId,
         loan: LoanId,
+    },
+    /// Detached Copy snapshot through an existing shared or mutable loan.
+    /// It grants no Share/Take authority over the borrowed root.
+    CopyThrough {
+        owner: OwnerId,
+        loan: LoanId,
+        into: OwnerId,
+        /// An independently derived proof that this copy is a detached value,
+        /// not a copy of an address/borrowed capability into a new owner.
+        detached_proven: bool,
     },
     EndBorrow {
         loan: LoanId,
@@ -125,33 +140,6 @@ pub enum Op {
         owner: OwnerId,
         region: SharedRegionId,
     },
-    /// Static lexical events, never physical reader/writer lock grants.
-    CriticalReadEnter {
-        state: ActorStateId,
-        scope: CriticalScopeId,
-    },
-    CriticalWriteEnter {
-        state: ActorStateId,
-        scope: CriticalScopeId,
-    },
-    CriticalReadAccess {
-        state: ActorStateId,
-        scope: CriticalScopeId,
-    },
-    CriticalWriteAccess {
-        state: ActorStateId,
-        scope: CriticalScopeId,
-    },
-    /// A compiler-proven i64 copied into a fresh local SSA owner while guarded.
-    /// Mailbox delivery of the detached copy must occur after CriticalExit.
-    CriticalCopyI64 {
-        state: ActorStateId,
-        scope: CriticalScopeId,
-        into: OwnerId,
-    },
-    CriticalExit {
-        scope: CriticalScopeId,
-    },
     Return,
 }
 
@@ -211,7 +199,9 @@ fn shadow_kind(op: &Op) -> (&'static str, Option<OwnerId>) {
             kind: BorrowKind::Mutable,
             ..
         } => ("BORROW_MUT", Some(owner)),
+        Op::ReadThrough { owner, .. } => ("READ_VIA_LOAN", Some(owner)),
         Op::WriteThrough { owner, .. } => ("WRITE_VIA_MUT", Some(owner)),
+        Op::CopyThrough { owner, .. } => ("COPY_VIA_LOAN", Some(owner)),
         Op::EndBorrow { .. } => ("END_BORROW", None),
         Op::Move { from, .. } => ("MOVE", Some(from)),
         Op::Copy { from, .. } => ("COPY", Some(from)),
@@ -227,12 +217,6 @@ fn shadow_kind(op: &Op) -> (&'static str, Option<OwnerId>) {
         Op::ActorSendCopy { owner } => ("ACTOR_SEND_COPY", Some(owner)),
         Op::PublishFrozen { owner, .. } => ("PUBLISH_FROZEN", Some(owner)),
         Op::PromoteGuarded { owner, .. } => ("PROMOTE_GUARDED", Some(owner)),
-        Op::CriticalReadEnter { .. } => ("CRITICAL_READ_ENTER", None),
-        Op::CriticalWriteEnter { .. } => ("CRITICAL_WRITE_ENTER", None),
-        Op::CriticalReadAccess { .. } => ("CRITICAL_READ_ACCESS", None),
-        Op::CriticalWriteAccess { .. } => ("CRITICAL_WRITE_ACCESS", None),
-        Op::CriticalCopyI64 { into, .. } => ("CRITICAL_COPY_I64", Some(into)),
-        Op::CriticalExit { .. } => ("CRITICAL_EXIT", None),
         Op::Return => ("RETURN", None),
     }
 }
@@ -254,15 +238,6 @@ struct Loan {
     kind: BorrowKind,
 }
 
-// Conservative single-scope V0: the actual multi-reader arbitration and
-// physical quiescence must be implemented in the trusted actor runtime.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct CriticalScope {
-    state: ActorStateId,
-    id: CriticalScopeId,
-    kind: BorrowKind,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct State {
     live: BTreeMap<OwnerId, Owner>,
@@ -270,7 +245,6 @@ struct State {
     loans: BTreeMap<LoanId, Loan>,
     /// An in-flight send reserves its original semantic owner; no use until settled.
     pending_sends: BTreeMap<SendTicketId, OwnerId>,
-    critical_scope: Option<CriticalScope>,
     ever_loaned: BTreeSet<LoanId>,
     next_acquisition: u64,
 }
@@ -307,7 +281,9 @@ fn apply(state: &mut State, op: &Op, block: BlockId, index: usize) -> Result<(),
         Op::Read { owner }
         | Op::Write { owner }
         | Op::Borrow { owner, .. }
+        | Op::ReadThrough { owner, .. }
         | Op::WriteThrough { owner, .. }
+        | Op::CopyThrough { owner, .. }
         | Op::Drop { owner }
         | Op::TaskCaptureCopy { owner }
         | Op::TaskCaptureMove { owner }
@@ -325,104 +301,7 @@ fn apply(state: &mut State, op: &Op, block: BlockId, index: usize) -> Result<(),
             return Err(bad("E_ACTOR_SEND_PENDING"));
         }
     }
-    // Any potential suspension, cross-actor boundary or task capture inside
-    // a critical callback is unproved. An adapter must also reject unknown
-    // call, FFI and I/O effects; this CFG cannot attest their absence.
-    if state.critical_scope.is_some()
-        && matches!(
-            op,
-            Op::Suspend
-                | Op::Borrow { .. }
-                | Op::ActorHopBorrow { .. }
-                | Op::ActorSendPrepare { .. }
-                | Op::ActorSendCommit { .. }
-                | Op::ActorSendAbort { .. }
-                | Op::ActorSendMove { .. }
-                | Op::ActorSendCopy { .. }
-                | Op::TaskCaptureCopy { .. }
-                | Op::TaskCaptureMove { .. }
-                | Op::PublishFrozen { .. }
-                | Op::PromoteGuarded { .. }
-        )
-    {
-        return Err(bad("E_CRITICAL_EFFECT_UNPROVEN"));
-    }
     match *op {
-        Op::CriticalReadEnter { state: id, scope }
-        | Op::CriticalWriteEnter { state: id, scope } => {
-            if state.critical_scope.is_some() {
-                return Err(bad("E_CRITICAL_REENTRANT"));
-            }
-            // V0 cannot prove whether an ordinary loan aliases this sealed
-            // state. Require those loans to end before a critical callback
-            // until the trusted compiler provides authenticated disjointness.
-            if !state.loans.is_empty() {
-                return Err(bad("E_CRITICAL_PREEXISTING_LOAN"));
-            }
-            // A pending mailbox handoff has unresolved ownership authority.
-            // Critical admission must not overlap its commit/abort boundary.
-            if !state.pending_sends.is_empty() {
-                return Err(bad("E_CRITICAL_PENDING_SEND"));
-            }
-            let kind = if matches!(op, Op::CriticalWriteEnter { .. }) {
-                BorrowKind::Mutable
-            } else {
-                BorrowKind::Shared
-            };
-            state.critical_scope = Some(CriticalScope {
-                state: id,
-                id: scope,
-                kind,
-            });
-        }
-        Op::CriticalReadAccess { state: id, scope } => {
-            if !matches!(&state.critical_scope, Some(active) if active.state == id && active.id == scope)
-            {
-                return Err(bad("E_CRITICAL_SCOPE_REQUIRED"));
-            }
-        }
-        Op::CriticalWriteAccess { state: id, scope } => {
-            if !matches!(&state.critical_scope, Some(active) if active.state == id && active.id == scope)
-            {
-                return Err(bad("E_CRITICAL_SCOPE_REQUIRED"));
-            }
-            if !matches!(&state.critical_scope, Some(active) if active.kind == BorrowKind::Mutable)
-            {
-                return Err(bad("E_CRITICAL_WRITE_REQUIRED"));
-            }
-        }
-        Op::CriticalCopyI64 {
-            state: id,
-            scope,
-            into,
-        } => {
-            if !matches!(&state.critical_scope, Some(active) if active.state == id && active.id == scope)
-            {
-                return Err(bad("E_CRITICAL_SCOPE_REQUIRED"));
-            }
-            if !fresh_destination(state, into) {
-                return Err(bad("E_OWNER_ID_REUSED_OR_BUDGET"));
-            }
-            // A detached i64, never a pointer, reference or capability.
-            let acquisition = next_acquisition(state);
-            state.ever_owned.insert(into);
-            state.live.insert(
-                into,
-                Owner {
-                    traits: Traits {
-                        is_copy: true,
-                        is_send: true,
-                    },
-                    acquisition,
-                },
-            );
-        }
-        Op::CriticalExit { scope } => {
-            if !matches!(&state.critical_scope, Some(active) if active.id == scope) {
-                return Err(bad("E_CRITICAL_SCOPE_REQUIRED"));
-            }
-            state.critical_scope = None;
-        }
         Op::Init { owner, traits } => {
             if !fresh_destination(state, owner) {
                 return Err(bad("E_OWNER_ID_REUSED_OR_BUDGET"));
@@ -470,6 +349,38 @@ fn apply(state: &mut State, op: &Op, block: BlockId, index: usize) -> Result<(),
             }
             state.ever_loaned.insert(loan);
             state.loans.insert(loan, Loan { owner, kind });
+        }
+        Op::ReadThrough { owner, loan } => {
+            if !is_live(state, owner) {
+                return Err(bad("E_USE_AFTER_MOVE_OR_DROP"));
+            }
+            if !matches!(state.loans.get(&loan), Some(Loan { owner: o, .. }) if *o == owner) {
+                return Err(bad("E_LOAN_NOT_ACTIVE_OR_WRONG_OWNER"));
+            }
+        }
+        Op::CopyThrough {
+            owner,
+            loan,
+            into,
+            detached_proven,
+        } => {
+            let source = state.live.get(&owner).ok_or_else(|| bad("E_USE_AFTER_MOVE_OR_DROP"))?;
+            if !matches!(state.loans.get(&loan), Some(Loan { owner: o, .. }) if *o == owner) {
+                return Err(bad("E_LOAN_NOT_ACTIVE_OR_WRONG_OWNER"));
+            }
+            if !source.traits.is_copy {
+                return Err(bad("E_COPY_PROOF_REQUIRED"));
+            }
+            if !detached_proven {
+                return Err(bad("E_DETACHED_COPY_PROOF_REQUIRED"));
+            }
+            if !fresh_destination(state, into) {
+                return Err(bad("E_OWNER_ID_REUSED_OR_BUDGET"));
+            }
+            let traits = source.traits;
+            let acquisition = next_acquisition(state);
+            state.ever_owned.insert(into);
+            state.live.insert(into, Owner { traits, acquisition });
         }
         Op::WriteThrough { owner, loan } => {
             if !is_live(state, owner) {
@@ -649,9 +560,6 @@ fn apply(state: &mut State, op: &Op, block: BlockId, index: usize) -> Result<(),
             state.live.remove(&owner);
         }
         Op::Return => {
-            if state.critical_scope.is_some() {
-                return Err(bad("E_CRITICAL_SCOPE_ESCAPE"));
-            }
             if !state.pending_sends.is_empty() {
                 return Err(bad("E_ACTOR_SEND_UNRESOLVED"));
             }
@@ -732,14 +640,11 @@ fn verify_internal(
     let mut loan_definitions = BTreeSet::new();
     let mut shared_region_definitions = BTreeSet::new();
     let mut send_ticket_definitions = BTreeSet::new();
-    let mut critical_scope_definitions = BTreeSet::new();
     for block in blocks.values() {
         for (index, op) in block.operations.iter().enumerate() {
             let owner = match op {
                 Op::Init { owner, .. } => Some(*owner),
-                Op::Move { into, .. }
-                | Op::Copy { into, .. }
-                | Op::CriticalCopyI64 { into, .. } => Some(*into),
+                Op::Move { into, .. } | Op::Copy { into, .. } => Some(*into),
                 _ => None,
             };
             if let Some(id) = owner {
@@ -773,26 +678,6 @@ fn verify_internal(
                 }
                 if send_ticket_definitions.len() > MAX_OWNERS {
                     return Err(Diagnostic::at("E_SEND_TICKET_BUDGET", block.id, index));
-                }
-            }
-            if let Op::CriticalReadEnter { state, scope }
-            | Op::CriticalWriteEnter { state, scope } = op
-            {
-                if *state == 0 {
-                    return Err(Diagnostic::at("E_CRITICAL_STATE_ID_ZERO", block.id, index));
-                }
-                if *scope == 0 {
-                    return Err(Diagnostic::at("E_CRITICAL_SCOPE_ID_ZERO", block.id, index));
-                }
-                if !critical_scope_definitions.insert(*scope) {
-                    return Err(Diagnostic::at(
-                        "E_CRITICAL_SCOPE_DEF_REUSED",
-                        block.id,
-                        index,
-                    ));
-                }
-                if critical_scope_definitions.len() > MAX_LOANS {
-                    return Err(Diagnostic::at("E_CRITICAL_SCOPE_BUDGET", block.id, index));
                 }
             }
             let region = match op {
@@ -938,6 +823,9 @@ fn verify_internal(
 
 /// Versioned typed-MIR producer envelope for differential compiler adapters.
 pub mod mir_v1;
+
+/// Typed ownership-bang source-to-MIR inventory and stricter authority gate.
+pub mod ownership_bang_v1;
 
 /// Explicit field-projection/loop model; not an implicit V0 or MIR upgrade.
 pub mod cyclic_v1;
