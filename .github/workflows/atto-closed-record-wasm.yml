@@ -28,7 +28,7 @@ jobs:
           827c96066b9268b3df36f82659dd5d5b421e8a93 src/any_type_lower.rs
           f65edb998fc5a9d401c6b6cf8b1136e5afd07b2a src/ast.rs
           443ed2208ffd04f47f4abedaa2622c70b5a06a00 src/bin/attoc.rs
-          541f980d5b65937b13248983f934bb00ab5d22b3 src/check.rs
+          f4f5ac809db3e47d24a4a5bdc95df6419b5a1dbe src/check.rs
           de2aeca4dc9636bdb39acb4690bc80efd488cb0b src/check/callable_ir.rs
           69cd0663cf5b2d1c3ad2e3ee9c0f881c19d2db65 src/check/direct_lambda.rs
           58248b23c28486a220f501f5826b59f3edf88499 src/check/generator_lower.rs
@@ -56,14 +56,14 @@ jobs:
           1a7a48f5e5fb36dd19b4ce4623a365b71378abe2 src/wasm.rs
           86fc6a6598d339a3fae5e762f983ea95e2e472d9 src/wasm/generator_runtime.rs
           310cb53a74ed9288b4e844613cc80285626fc69b tests/closed_record_guest.mjs
-          7160a219f3ebf0122fe6946510978dfdfdd31aa2 tests/closed_record_guest.rs
+          95aed17c07a2ee2f4c077291f77afaf2e785ffc8 tests/closed_record_guest.rs
           9312e22bf24d010be139755b356b51cbfea964bd tests/inline_collection_types.rs
           fa31782a936c806e28b52c21def1c6d47d575749 tests/inline_collections_syntax.rs
           e6c0196aab728ab89bb6ad07a4e68d6cd69457dc tests/record_struct_layout.rs
           SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=479640bd0c942a7b25711e957119809d399de1c0"
-          echo "source_root=0ee792889061025085e04b925137e76b76f5654f"
+          echo "source_head=3ae773d5b7c666b8bf683c5fd4e5914917113b35"
+          echo "source_root=8b1bc50d1d99a6126500feeeaa9f6a32b65b120b"
           echo "selected_blobs=37 of 723"
       - name: Install Rust 1.85.1 wasm32 and tools
         run: |
