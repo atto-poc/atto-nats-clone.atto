@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify all 44 exact source Git blobs
+      - name: Verify all 50 exact source Git blobs
         shell: bash
         run: |
           set -euo pipefail
@@ -44,7 +44,7 @@ jobs:
           b575a1eb9c4aaca40794c9e48a30b2ff6bdec24b src/lib.rs
           2b6980112ef6018df3525267dafce9087c4e9f22 src/module_lower.rs
           a41027d5f19f15e4fb7ce9a759d63e578d7246c4 src/nominal_lower.rs
-          7903db80828f0f18d2d5e89f232a5113520fb2c6 src/parser.rs
+          ae3b3aea37e31610c5486cc835d3d8e45354eb47 src/parser.rs
           38a6cbd4495887c76cbf1cee26b1d0d65e6070be src/routine_lower.rs
           eae26a28f0453e660ae2cfee933b28fca0b8fa24 src/shape_lower.rs
           109f12ca8df6dc5fe4186374a84d7c10ca3d1ec8 src/state_admission.rs
@@ -53,24 +53,30 @@ jobs:
           0d6ab98e86cb7a50fd3c8e317151f5aef768b35f src/visibility_lower.rs
           ec5478562f582553633f657c575b0e8518f03730 src/wasm.rs
           86fc6a6598d339a3fae5e762f983ea95e2e472d9 src/wasm/generator_runtime.rs
+          5357bd36801dee4e771d0a2fea8e54ff5c579ad0 tests/class_loan_typed_ir.rs
           52fbdc5b7a310c4d37bf5e81d667497c64def8ad tests/fixtures/fail/184-nll-retain-loan-through-nested-block.atto
           41b50fcf559cbd1df6abb38c47eb9234175fe7cf tests/fixtures/fail/185-nll-later-branch-loan-use.atto
           c8a0d9c2a99e26c4fe85552ba0eb5181f14856eb tests/fixtures/fail/186-nll-alias-take-forbidden.atto
           7889637625f040a9e49d48129f0fbe6551d8f897 tests/fixtures/fail/187-nll-alias-owned-binding-forbidden.atto
           e32ae1aea451b15051a114183ffee81269793a1f tests/fixtures/fail/188-nll-alias-reborrow-forbidden.atto
-          9a71db324b5c40f944f9146ecf81ba60c037e580 tests/fixtures/fail/189-borrow-type-shorthand-not-yet-lowered.atto
-          5c1b0a92cd8dccbccafcf68d2a83546b0413e194 tests/fixtures/fail/190-borrow-mut-type-shorthand-not-yet-lowered.atto
+          5fe1fca062a86db528ad167b45fc033ae0cd215a tests/fixtures/fail/189-borrow-type-shorthand-not-yet-lowered.atto
+          d933362989a493920f8c91a3f3cec12e4f969f35 tests/fixtures/fail/190-borrow-mut-type-shorthand-not-yet-lowered.atto
           808e51f0070662bc56613fd67fbf18b26e0c7701 tests/fixtures/fail/191-borrow-type-descriptive-not-yet-lowered.atto
           9a6b3c7f6d4deae562a04bd790484f4164c02e52 tests/fixtures/fail/192-borrow-lifetime-positional-not-yet-lowered.atto
+          c284488d17781a6a80829b1e1d3515904d6799b6 tests/fixtures/fail/193-pointer-type-requires-proof.atto
+          3882bd803cd21e08455af8266a93e801b46bca72 tests/fixtures/fail/194-shared-type-requires-proof.atto
+          0d9c65ea800aa0314ce650d6464104c9bd14442f tests/fixtures/fail/195-star-pointer-sigil-disallowed.atto
+          81d6b9fb7ff759eae46563fea8c15f898c68ff76 tests/fixtures/fail/196-star-pointer-deref-disallowed.atto
+          2a83a78dba713b5d0de60d144d927cd50e67c488 tests/fixtures/fail/197-ampersand-borrow-expression-disallowed.atto
           240ac96968fa2dc59897f1b1e0782e936ada45df tests/fixtures/pass/184-nll-reader-then-writer.atto
           ac84b9fd9edffbb41fd20f4e031d02e48c866139 tests/fixtures/pass/185-nll-unused-loan-then-move.atto
           357ac12b5ae95cd0d81247681ddaace6d40a63de tests/fixtures/pass/186-nll-permanent-provenance-owned-owner.atto
           d3a4a03b4965af9364cffc2003930e4ddc87eea6 tests/fixtures/pass/187-nll-typed-class-borrow-markers.atto
-          faee8e0a0518dfb347be66f6cb8aa41ba2b2c87b tests/class_loan_typed_ir.rs
+          add947bcbe81cbf7239542ce2f4d16247ced6fb1 tests/fixtures/pass/188-multiply-still-not-dereference.atto
           EXPECTED_SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=966ba6bcea76537ec2ccbaafe0ca13b2a2b3b5f2"
-          echo "selected_blobs=44; 100% selected source Git blobs matched"
+          echo "source_head=4a4b6b5d60bec6f1c8e44a7c5494a371c0a34a8d"
+          echo "selected_blobs=50; 100% selected source Git blobs matched"
           echo "Focused compiler/fixture source slice, not full repository mirror"
       - name: Install Rust 1.85.1 and wasm32, formatter, Clippy
         run: |

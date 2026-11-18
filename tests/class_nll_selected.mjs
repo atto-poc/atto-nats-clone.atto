@@ -62,7 +62,8 @@ const pass = [
   "184-nll-reader-then-writer.atto",
   "185-nll-unused-loan-then-move.atto",
   "186-nll-permanent-provenance-owned-owner.atto",
-  "187-nll-typed-class-borrow-markers.atto"
+  "187-nll-typed-class-borrow-markers.atto",
+  "188-multiply-still-not-dereference.atto"
 ];
 const fail = [
   "184-nll-retain-loan-through-nested-block.atto",
@@ -73,7 +74,12 @@ const fail = [
   "189-borrow-type-shorthand-not-yet-lowered.atto",
   "190-borrow-mut-type-shorthand-not-yet-lowered.atto",
   "191-borrow-type-descriptive-not-yet-lowered.atto",
-  "192-borrow-lifetime-positional-not-yet-lowered.atto"
+  "192-borrow-lifetime-positional-not-yet-lowered.atto",
+  "193-pointer-type-requires-proof.atto",
+  "194-shared-type-requires-proof.atto",
+  "195-star-pointer-sigil-disallowed.atto",
+  "196-star-pointer-deref-disallowed.atto",
+  "197-ampersand-borrow-expression-disallowed.atto"
 ];
 let nativeComparisons = 0;
 for (const [kind, names] of [['pass', pass], ['fail', fail]]) {
