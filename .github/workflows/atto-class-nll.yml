@@ -28,13 +28,13 @@ jobs:
           b170ae743ce4883d2e0fbd637b8aef674e764cf9 src/any_type_lower.rs
           2357269ec23a289a227747be6e46aa53c3a5613a src/ast.rs
           443ed2208ffd04f47f4abedaa2622c70b5a06a00 src/bin/attoc.rs
-          6cb554999fce9ef4bb0105aacdd53a2a513772ee src/check.rs
+          4fb109b635dab4f3871a778fc2b9b36d82d63870 src/check.rs
           de2aeca4dc9636bdb39acb4690bc80efd488cb0b src/check/callable_ir.rs
           f04a89b4911df5b073f979a54215749151eb1ccf src/check/direct_lambda.rs
           58248b23c28486a220f501f5826b59f3edf88499 src/check/generator_lower.rs
           d14fd3108955435c4c176d9aa605a4b8f7b88236 src/check/generator_lower/liveness.rs
           be35793bf378e59c9f48a22829205fe7df960b0b src/check/lambda_types.rs
-          30bb2148ebf646c3a737e80ba9aa870166d7232c src/check/loan_liveness.rs
+          3ebbc83872c034e67953ef32d83eef9008f74fa0 src/check/loan_liveness.rs
           60bc6cfc0cee7bafc204cef7e648d5970d2582a6 src/detached_io.rs
           b9a5b982251315604e90680066bbbbfc49ab1a2a src/diag.rs
           8d95753c2a759cb0ccc7245a761f4ab558ccb6ff src/generator_cfg.rs
@@ -59,7 +59,7 @@ jobs:
           ac84b9fd9edffbb41fd20f4e031d02e48c866139 tests/fixtures/pass/185-nll-unused-loan-then-move.atto
           EXPECTED_SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=f579bf759b3e7fa84359c12e84111c33fb905d6b"
+          echo "source_head=c5ee67a9986fa587755968448fc4389c41e75356"
           echo "selected_blobs=34; 100% selected source Git blobs matched"
           echo "Focused compiler/fixture source slice, not full repository mirror"
       - name: Install Rust 1.85.1 and wasm32, formatter, Clippy
