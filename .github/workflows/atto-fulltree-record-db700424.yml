@@ -28,10 +28,10 @@ jobs:
             .github/workflows/atto-record-bracket-p0.yml \
             .github/workflows/atto-fulltree-record-db700424.yml
           actual="$(git write-tree)"
-          expected="f0138617848f05ea3596f9e41573f2cf9f1a035c"
+          expected="82413d5affa360ed51d57266d12f710411a37f53"
           test "$actual" = "$expected" || { echo "TREE MISMATCH: $actual != $expected"; exit 1; }
           git fsck --full --strict --no-reflogs
-          echo "VERIFIED source HEAD 2f5ee788ef6647b8c0ded5fae6c1ddb3121e8342 (new tests only)"
+          echo "VERIFIED source HEAD c4925db1087b1705da58f66ff142e734c6701366 (new tests only)"
           echo "VERIFIED exact source root $actual (727 blobs, tests only)"
   full-rust:
     needs: source-provenance
