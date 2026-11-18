@@ -61,10 +61,14 @@ function executeGuest(wasm) {
 const pass = [
   '184-nll-reader-then-writer.atto',
   '185-nll-unused-loan-then-move.atto',
+  '186-nll-permanent-provenance-owned-owner.atto',
 ];
 const fail = [
   '184-nll-retain-loan-through-nested-block.atto',
   '185-nll-later-branch-loan-use.atto',
+  '186-nll-alias-take-forbidden.atto',
+  '187-nll-alias-owned-binding-forbidden.atto',
+  '188-nll-alias-reborrow-forbidden.atto',
 ];
 let nativeComparisons = 0;
 for (const [kind, names] of [['pass', pass], ['fail', fail]]) {

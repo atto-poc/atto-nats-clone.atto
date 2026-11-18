@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify all 34 exact source Git blobs
+      - name: Verify all 38 exact source Git blobs
         shell: bash
         run: |
           set -euo pipefail
@@ -28,7 +28,7 @@ jobs:
           b170ae743ce4883d2e0fbd637b8aef674e764cf9 src/any_type_lower.rs
           2357269ec23a289a227747be6e46aa53c3a5613a src/ast.rs
           443ed2208ffd04f47f4abedaa2622c70b5a06a00 src/bin/attoc.rs
-          4fb109b635dab4f3871a778fc2b9b36d82d63870 src/check.rs
+          b8a8a38a8c1ea873517ffbfa9a40b1f490c7875b src/check.rs
           de2aeca4dc9636bdb39acb4690bc80efd488cb0b src/check/callable_ir.rs
           f04a89b4911df5b073f979a54215749151eb1ccf src/check/direct_lambda.rs
           58248b23c28486a220f501f5826b59f3edf88499 src/check/generator_lower.rs
@@ -55,12 +55,16 @@ jobs:
           86fc6a6598d339a3fae5e762f983ea95e2e472d9 src/wasm/generator_runtime.rs
           52fbdc5b7a310c4d37bf5e81d667497c64def8ad tests/fixtures/fail/184-nll-retain-loan-through-nested-block.atto
           41b50fcf559cbd1df6abb38c47eb9234175fe7cf tests/fixtures/fail/185-nll-later-branch-loan-use.atto
+          c8a0d9c2a99e26c4fe85552ba0eb5181f14856eb tests/fixtures/fail/186-nll-alias-take-forbidden.atto
+          7889637625f040a9e49d48129f0fbe6551d8f897 tests/fixtures/fail/187-nll-alias-owned-binding-forbidden.atto
+          e32ae1aea451b15051a114183ffee81269793a1f tests/fixtures/fail/188-nll-alias-reborrow-forbidden.atto
           240ac96968fa2dc59897f1b1e0782e936ada45df tests/fixtures/pass/184-nll-reader-then-writer.atto
           ac84b9fd9edffbb41fd20f4e031d02e48c866139 tests/fixtures/pass/185-nll-unused-loan-then-move.atto
+          357ac12b5ae95cd0d81247681ddaace6d40a63de tests/fixtures/pass/186-nll-permanent-provenance-owned-owner.atto
           EXPECTED_SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=b17ff9f91b1f7c6ba9defa285ad6badc65356b8d"
-          echo "selected_blobs=34; 100% selected source Git blobs matched"
+          echo "source_head=119cb6fe2a6ee81f14e4fce2ceb72da861b70d6a"
+          echo "selected_blobs=38; 100% selected source Git blobs matched"
           echo "Focused compiler/fixture source slice, not full repository mirror"
       - name: Install Rust 1.85.1 and wasm32, formatter, Clippy
         run: |
