@@ -19,7 +19,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD:compiler)" = "3c73a67b3ccc5d836d7c91c7a83c7901b57bd2da"
-          test "$(git rev-parse HEAD:checker)" = "a1c5c2f644fdca9c2110c9611f151b5286126a87"
+          test "$(git rev-parse HEAD:checker)" = "7de816ab5440d92e22a6e795afae3ed1f2cc2831"
           git rev-parse HEAD
           git rev-parse HEAD:compiler
           git rev-parse HEAD:checker
