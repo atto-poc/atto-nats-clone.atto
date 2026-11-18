@@ -14,11 +14,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify all 62 exact source Git blobs
+      - name: Verify all 64 exact source Git blobs
         shell: bash
         run: |
           set -euo pipefail
-          test "$(find src -type f | wc -l | tr -d '[:space:]')" = "29"
+          test "$(find src -type f | wc -l | tr -d '[:space:]')" = "30"
           while read -r sha path; do
             test -f "$path"
             test "$(git hash-object "$path")" = "$sha" || { echo "SHA mismatch: $path"; exit 1; }
@@ -37,15 +37,16 @@ jobs:
           be35793bf378e59c9f48a22829205fe7df960b0b src/check/lambda_types.rs
           bd0df8eea3cb087ef153c67f925b55b3e0530cfa src/check/loan_liveness.rs
           60bc6cfc0cee7bafc204cef7e648d5970d2582a6 src/detached_io.rs
+          c6373d73d31168ced1f2a8fc111f8d4b51c49e8b src/checked_handle_runtime.rs
           b9a5b982251315604e90680066bbbbfc49ab1a2a src/diag.rs
           8d95753c2a759cb0ccc7245a761f4ab558ccb6ff src/generator_cfg.rs
           28e20b83c50f3c8926930ec34b567b699371a377 src/generator_frame.rs
           08598023159a3d3373bef12cf629ea328c9242bf src/io_shorthand.rs
           13e6beb5dbae17a84fff71ddc7368fed7282df5e src/lexer.rs
-          b575a1eb9c4aaca40794c9e48a30b2ff6bdec24b src/lib.rs
+          a8c54990c93f14e937b49cc8af730d004467205f src/lib.rs
           2b6980112ef6018df3525267dafce9087c4e9f22 src/module_lower.rs
           a41027d5f19f15e4fb7ce9a759d63e578d7246c4 src/nominal_lower.rs
-          9dbafd7acd106b856c3b1a766267fb9490dd3d7c src/parser.rs
+          b65624b33420a5947dd58957cc20e0ba57ac3590 src/parser.rs
           38a6cbd4495887c76cbf1cee26b1d0d65e6070be src/routine_lower.rs
           eae26a28f0453e660ae2cfee933b28fca0b8fa24 src/shape_lower.rs
           109f12ca8df6dc5fe4186374a84d7c10ca3d1ec8 src/state_admission.rs
@@ -56,6 +57,7 @@ jobs:
           86fc6a6598d339a3fae5e762f983ea95e2e472d9 src/wasm/generator_runtime.rs
           e9fbd60c41993a4c151e8c7f167d12cd7be54c50 tests/checked_handle_prefix_syntax.rs
           5357bd36801dee4e771d0a2fea8e54ff5c579ad0 tests/class_loan_typed_ir.rs
+          7a7874de2027fd7a4f756dd6d42d6e22ec6eecdf tests/lifetime_binder_syntax.rs
           52fbdc5b7a310c4d37bf5e81d667497c64def8ad tests/fixtures/fail/184-nll-retain-loan-through-nested-block.atto
           41b50fcf559cbd1df6abb38c47eb9234175fe7cf tests/fixtures/fail/185-nll-later-branch-loan-use.atto
           c8a0d9c2a99e26c4fe85552ba0eb5181f14856eb tests/fixtures/fail/186-nll-alias-take-forbidden.atto
@@ -87,8 +89,8 @@ jobs:
           add947bcbe81cbf7239542ce2f4d16247ced6fb1 tests/fixtures/pass/188-multiply-still-not-dereference.atto
           EXPECTED_SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=6951795c1938aac7716af538ebe3f083f65678a7"
-          echo "selected_blobs=62; 100% selected source Git blobs matched"
+          echo "source_head=f670f2ee02205168e64fd9c09890c7d92d623d38"
+          echo "selected_blobs=64; 100% selected source Git blobs matched"
           echo "Focused compiler/fixture source slice, not full repository mirror"
       - name: Install Rust 1.85.1 and wasm32, formatter, Clippy
         run: |
@@ -109,6 +111,8 @@ jobs:
         run: cargo test --locked --test class_loan_typed_ir
       - name: Checked-handle prefix AST and fail-closed tests
         run: cargo test --locked --test checked_handle_prefix_syntax
+      - name: Lifetime syntax regression tests
+        run: cargo test --locked --test lifetime_binder_syntax
       - name: Native release compiler
         run: cargo build --locked --release --bin attoc
       - name: Independent standalone wasm32 release compiler
