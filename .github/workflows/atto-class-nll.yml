@@ -44,7 +44,7 @@ jobs:
           b575a1eb9c4aaca40794c9e48a30b2ff6bdec24b src/lib.rs
           2b6980112ef6018df3525267dafce9087c4e9f22 src/module_lower.rs
           a41027d5f19f15e4fb7ce9a759d63e578d7246c4 src/nominal_lower.rs
-          00480635e69dafa6c6d80214749545c376755223 src/parser.rs
+          de8da7037a8f686a64703777bad240017a68fbc0 src/parser.rs
           38a6cbd4495887c76cbf1cee26b1d0d65e6070be src/routine_lower.rs
           eae26a28f0453e660ae2cfee933b28fca0b8fa24 src/shape_lower.rs
           109f12ca8df6dc5fe4186374a84d7c10ca3d1ec8 src/state_admission.rs
@@ -83,7 +83,7 @@ jobs:
           add947bcbe81cbf7239542ce2f4d16247ced6fb1 tests/fixtures/pass/188-multiply-still-not-dereference.atto
           EXPECTED_SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=4bbc175a2fafd68e76b17d79a625e590ce9cdb0e"
+          echo "source_head=e40d1955d300cfc9910c8812d198865fdbc9d736"
           echo "selected_blobs=58; 100% selected source Git blobs matched"
           echo "Focused compiler/fixture source slice, not full repository mirror"
       - name: Install Rust 1.85.1 and wasm32, formatter, Clippy
