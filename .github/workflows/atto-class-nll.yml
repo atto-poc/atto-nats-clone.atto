@@ -54,7 +54,7 @@ jobs:
           0d6ab98e86cb7a50fd3c8e317151f5aef768b35f src/visibility_lower.rs
           ec5478562f582553633f657c575b0e8518f03730 src/wasm.rs
           86fc6a6598d339a3fae5e762f983ea95e2e472d9 src/wasm/generator_runtime.rs
-          62e06ccd5352ab7dbe25e0b7968639500548ff46 tests/checked_handle_prefix_syntax.rs
+          b7a7ce8e45866866057fba9d10f04ec7773de517 tests/checked_handle_prefix_syntax.rs
           5357bd36801dee4e771d0a2fea8e54ff5c579ad0 tests/class_loan_typed_ir.rs
           52fbdc5b7a310c4d37bf5e81d667497c64def8ad tests/fixtures/fail/184-nll-retain-loan-through-nested-block.atto
           41b50fcf559cbd1df6abb38c47eb9234175fe7cf tests/fixtures/fail/185-nll-later-branch-loan-use.atto
@@ -87,7 +87,7 @@ jobs:
           add947bcbe81cbf7239542ce2f4d16247ced6fb1 tests/fixtures/pass/188-multiply-still-not-dereference.atto
           EXPECTED_SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=88840efa47b2e4eecb55844cd79a6d7538b8227a"
+          echo "source_head=cba00bca767a566fc86932a8d39e57960d67cf10"
           echo "selected_blobs=62; 100% selected source Git blobs matched"
           echo "Focused compiler/fixture source slice, not full repository mirror"
       - name: Install Rust 1.85.1 and wasm32, formatter, Clippy
