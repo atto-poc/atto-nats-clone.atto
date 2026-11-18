@@ -86,7 +86,10 @@ const fail = [
   "checked-handle-rt-ref.atto",
   "checked-handle-rt-deref.atto",
   "checked-handle-rt-unref.atto",
-  "checked-handle-ref-mut-disallowed.atto"
+  "checked-handle-ref-mut-disallowed.atto",
+  "checked-handle-dead-branch-reject.atto",
+  "checked-handle-lambda-capture-reject.atto",
+  "checked-handle-mixed-rt-bang-reject.atto"
 ];
 let nativeComparisons = 0;
 for (const [kind, names] of [['pass', pass], ['fail', fail]]) {

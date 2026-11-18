@@ -14,11 +14,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify all 58 exact source Git blobs
+      - name: Verify all 62 exact source Git blobs
         shell: bash
         run: |
           set -euo pipefail
-          test "$(find src -type f | wc -l | tr -d '[:space:]')" = "28"
+          test "$(find src -type f | wc -l | tr -d '[:space:]')" = "29"
           while read -r sha path; do
             test -f "$path"
             test "$(git hash-object "$path")" = "$sha" || { echo "SHA mismatch: $path"; exit 1; }
@@ -28,8 +28,9 @@ jobs:
           b170ae743ce4883d2e0fbd637b8aef674e764cf9 src/any_type_lower.rs
           b27921e31dc0f11014106e14e6d7461b11ef5a1e src/ast.rs
           443ed2208ffd04f47f4abedaa2622c70b5a06a00 src/bin/attoc.rs
-          5cbf6b459bd28a6d5836f890f40132452e81cc61 src/check.rs
+          78bff40c30c3d2333cd13edfba296abe500aa19b src/check.rs
           de2aeca4dc9636bdb39acb4690bc80efd488cb0b src/check/callable_ir.rs
+          ee8fe84d2f5db50088492bb0f0cdd5eafccc5a72 src/check/checked_handle_gate.rs
           f04a89b4911df5b073f979a54215749151eb1ccf src/check/direct_lambda.rs
           58248b23c28486a220f501f5826b59f3edf88499 src/check/generator_lower.rs
           d14fd3108955435c4c176d9aa605a4b8f7b88236 src/check/generator_lower/liveness.rs
@@ -44,7 +45,7 @@ jobs:
           b575a1eb9c4aaca40794c9e48a30b2ff6bdec24b src/lib.rs
           2b6980112ef6018df3525267dafce9087c4e9f22 src/module_lower.rs
           a41027d5f19f15e4fb7ce9a759d63e578d7246c4 src/nominal_lower.rs
-          de8da7037a8f686a64703777bad240017a68fbc0 src/parser.rs
+          9dbafd7acd106b856c3b1a766267fb9490dd3d7c src/parser.rs
           38a6cbd4495887c76cbf1cee26b1d0d65e6070be src/routine_lower.rs
           eae26a28f0453e660ae2cfee933b28fca0b8fa24 src/shape_lower.rs
           109f12ca8df6dc5fe4186374a84d7c10ca3d1ec8 src/state_admission.rs
@@ -53,7 +54,7 @@ jobs:
           0d6ab98e86cb7a50fd3c8e317151f5aef768b35f src/visibility_lower.rs
           ec5478562f582553633f657c575b0e8518f03730 src/wasm.rs
           86fc6a6598d339a3fae5e762f983ea95e2e472d9 src/wasm/generator_runtime.rs
-          8f11b18358c6f8c4ef5d963dc20b577944cb81b9 tests/checked_handle_prefix_syntax.rs
+          a7d6ff44cbf3ebe4ae843650bee242245322f5dd tests/checked_handle_prefix_syntax.rs
           5357bd36801dee4e771d0a2fea8e54ff5c579ad0 tests/class_loan_typed_ir.rs
           52fbdc5b7a310c4d37bf5e81d667497c64def8ad tests/fixtures/fail/184-nll-retain-loan-through-nested-block.atto
           41b50fcf559cbd1df6abb38c47eb9234175fe7cf tests/fixtures/fail/185-nll-later-branch-loan-use.atto
@@ -69,7 +70,10 @@ jobs:
           0d9c65ea800aa0314ce650d6464104c9bd14442f tests/fixtures/fail/195-star-pointer-sigil-disallowed.atto
           81d6b9fb7ff759eae46563fea8c15f898c68ff76 tests/fixtures/fail/196-star-pointer-deref-disallowed.atto
           2a83a78dba713b5d0de60d144d927cd50e67c488 tests/fixtures/fail/197-ampersand-borrow-expression-disallowed.atto
+          38d0ccd0c72942905555da015a778873ec9a12ec tests/fixtures/fail/checked-handle-dead-branch-reject.atto
           122d00ef3c3c697021fa450647c99487117a6097 tests/fixtures/fail/checked-handle-deref-compact.atto
+          29bfb3523d58baeb70cedb4e04ddc4696d045d3a tests/fixtures/fail/checked-handle-lambda-capture-reject.atto
+          938a63c4993270be3133681f414d658aaf15d0dd tests/fixtures/fail/checked-handle-mixed-rt-bang-reject.atto
           38f8c97c813ee08313851c25bc3889d9a9179889 tests/fixtures/fail/checked-handle-ref-bang.atto
           c979e6f0552dfaf4f117005cfea277237ecb0523 tests/fixtures/fail/checked-handle-ref-mut-disallowed.atto
           290883f327b61b6e2fb861e7876ed5889c9f9394 tests/fixtures/fail/checked-handle-rt-deref.atto
@@ -83,8 +87,8 @@ jobs:
           add947bcbe81cbf7239542ce2f4d16247ced6fb1 tests/fixtures/pass/188-multiply-still-not-dereference.atto
           EXPECTED_SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=e40d1955d300cfc9910c8812d198865fdbc9d736"
-          echo "selected_blobs=58; 100% selected source Git blobs matched"
+          echo "source_head=277d25051b8d6ec8e0f8bb3d737dcc2922daeca1"
+          echo "selected_blobs=62; 100% selected source Git blobs matched"
           echo "Focused compiler/fixture source slice, not full repository mirror"
       - name: Install Rust 1.85.1 and wasm32, formatter, Clippy
         run: |
