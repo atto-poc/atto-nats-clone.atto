@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - ci/atto-class-nll-20261117
+      - ci/atto-auto-borrow-20261117
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +15,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify all 62 exact source Git blobs
+      - name: Verify all 69 exact source Git blobs
         shell: bash
         run: |
           set -euo pipefail
@@ -26,9 +27,9 @@ jobs:
           387853d3838d48e0c89d77fbecfcd41d53fbd4ca Cargo.lock
           7bcb27474e87c1f05d6f96acf8a6a6c75ac4bcef Cargo.toml
           b170ae743ce4883d2e0fbd637b8aef674e764cf9 src/any_type_lower.rs
-          b27921e31dc0f11014106e14e6d7461b11ef5a1e src/ast.rs
+          78c7c3e738c7712b5df7f7dd4810709f29af4e0d src/ast.rs
           443ed2208ffd04f47f4abedaa2622c70b5a06a00 src/bin/attoc.rs
-          78bff40c30c3d2333cd13edfba296abe500aa19b src/check.rs
+          df2784214e7e38c536f9d5201558a18c7ac226f5 src/check.rs
           de2aeca4dc9636bdb39acb4690bc80efd488cb0b src/check/callable_ir.rs
           380acd67a290ca445ab076f8fe6b0ca1e6acda37 src/check/checked_handle_gate.rs
           f04a89b4911df5b073f979a54215749151eb1ccf src/check/direct_lambda.rs
@@ -45,17 +46,17 @@ jobs:
           b575a1eb9c4aaca40794c9e48a30b2ff6bdec24b src/lib.rs
           2b6980112ef6018df3525267dafce9087c4e9f22 src/module_lower.rs
           a41027d5f19f15e4fb7ce9a759d63e578d7246c4 src/nominal_lower.rs
-          9dbafd7acd106b856c3b1a766267fb9490dd3d7c src/parser.rs
+          570c4698f47ac34e345a18c953a192fb49c077bf src/parser.rs
           38a6cbd4495887c76cbf1cee26b1d0d65e6070be src/routine_lower.rs
           eae26a28f0453e660ae2cfee933b28fca0b8fa24 src/shape_lower.rs
           109f12ca8df6dc5fe4186374a84d7c10ca3d1ec8 src/state_admission.rs
           ff85d685ff6f4a1c5bf24154244ee06231851c7c src/target_syntax.rs
           ae94ba2232ce26f7da37adcbf77d9ba800f33f63 src/target_typed.rs
           0d6ab98e86cb7a50fd3c8e317151f5aef768b35f src/visibility_lower.rs
-          ec5478562f582553633f657c575b0e8518f03730 src/wasm.rs
+          fa2f0380b7ecb6cd70b14ca6c8d73458b761d174 src/wasm.rs
           86fc6a6598d339a3fae5e762f983ea95e2e472d9 src/wasm/generator_runtime.rs
           e9fbd60c41993a4c151e8c7f167d12cd7be54c50 tests/checked_handle_prefix_syntax.rs
-          5357bd36801dee4e771d0a2fea8e54ff5c579ad0 tests/class_loan_typed_ir.rs
+          915b8c399dd2ca9bc2dc96495763194631d65fd2 tests/class_loan_typed_ir.rs
           52fbdc5b7a310c4d37bf5e81d667497c64def8ad tests/fixtures/fail/184-nll-retain-loan-through-nested-block.atto
           41b50fcf559cbd1df6abb38c47eb9234175fe7cf tests/fixtures/fail/185-nll-later-branch-loan-use.atto
           c8a0d9c2a99e26c4fe85552ba0eb5181f14856eb tests/fixtures/fail/186-nll-alias-take-forbidden.atto
@@ -63,7 +64,7 @@ jobs:
           e32ae1aea451b15051a114183ffee81269793a1f tests/fixtures/fail/188-nll-alias-reborrow-forbidden.atto
           5fe1fca062a86db528ad167b45fc033ae0cd215a tests/fixtures/fail/189-borrow-type-shorthand-not-yet-lowered.atto
           d933362989a493920f8c91a3f3cec12e4f969f35 tests/fixtures/fail/190-borrow-mut-type-shorthand-not-yet-lowered.atto
-          808e51f0070662bc56613fd67fbf18b26e0c7701 tests/fixtures/fail/191-borrow-type-descriptive-not-yet-lowered.atto
+          b47fbd781f948f652ba7aa954cb1c4c0d36847aa tests/fixtures/fail/191-borrow-type-descriptive-not-yet-lowered.atto
           9a6b3c7f6d4deae562a04bd790484f4164c02e52 tests/fixtures/fail/192-borrow-lifetime-positional-not-yet-lowered.atto
           c284488d17781a6a80829b1e1d3515904d6799b6 tests/fixtures/fail/193-pointer-type-requires-proof.atto
           3882bd803cd21e08455af8266a93e801b46bca72 tests/fixtures/fail/194-shared-type-requires-proof.atto
@@ -85,10 +86,17 @@ jobs:
           357ac12b5ae95cd0d81247681ddaace6d40a63de tests/fixtures/pass/186-nll-permanent-provenance-owned-owner.atto
           d3a4a03b4965af9364cffc2003930e4ddc87eea6 tests/fixtures/pass/187-nll-typed-class-borrow-markers.atto
           add947bcbe81cbf7239542ce2f4d16247ced6fb1 tests/fixtures/pass/188-multiply-still-not-dereference.atto
+          3aab1aba873c49489815359ab2fbb6a5eda1609c tests/fixtures/fail/198-auto-borrow-escape.atto
+          b0c68e5c741352a52a16cd6aea79234f3b21b66a tests/fixtures/fail/199-auto-borrow-mutate.atto
+          75ffaff24140d419574b8d880489bdd530f586c3 tests/fixtures/fail/200-auto-borrow-temporary.atto
+          058864aee455aef2610b3ad8a4579ee4656b56af tests/fixtures/fail/201-auto-borrow-not-last.atto
+          e79fbea8c748e029743a4097065a52d75d02b33e tests/fixtures/fail/202-auto-borrow-to-owned-call.atto
+          7405d2d3af34f963cdd7369b92510d1a4a234cf1 tests/fixtures/pass/189-auto-borrow-call-preserves-owner.atto
+          a698f8301b84a2f5f1d5136cf24a68b5abb13ae0 tests/fixtures/pass/190-auto-borrow-then-explicit-take.atto
           EXPECTED_SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=6951795c1938aac7716af538ebe3f083f65678a7"
-          echo "selected_blobs=62; 100% selected source Git blobs matched"
+          echo "source_head=64f68a37639e0d6edbb863ad66f6e6b5cb157afc"
+          echo "selected_blobs=69; 100% selected source Git blobs matched"
           echo "Focused compiler/fixture source slice, not full repository mirror"
       - name: Install Rust 1.85.1 and wasm32, formatter, Clippy
         run: |

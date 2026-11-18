@@ -63,7 +63,9 @@ const pass = [
   "185-nll-unused-loan-then-move.atto",
   "186-nll-permanent-provenance-owned-owner.atto",
   "187-nll-typed-class-borrow-markers.atto",
-  "188-multiply-still-not-dereference.atto"
+  "188-multiply-still-not-dereference.atto",
+  "189-auto-borrow-call-preserves-owner.atto",
+  "190-auto-borrow-then-explicit-take.atto"
 ];
 const fail = [
   "184-nll-retain-loan-through-nested-block.atto",
@@ -89,7 +91,12 @@ const fail = [
   "checked-handle-ref-mut-disallowed.atto",
   "checked-handle-dead-branch-reject.atto",
   "checked-handle-lambda-capture-reject.atto",
-  "checked-handle-mixed-rt-bang-reject.atto"
+  "checked-handle-mixed-rt-bang-reject.atto",
+  "198-auto-borrow-escape.atto",
+  "199-auto-borrow-mutate.atto",
+  "200-auto-borrow-temporary.atto",
+  "201-auto-borrow-not-last.atto",
+  "202-auto-borrow-to-owned-call.atto"
 ];
 let nativeComparisons = 0;
 for (const [kind, names] of [['pass', pass], ['fail', fail]]) {
