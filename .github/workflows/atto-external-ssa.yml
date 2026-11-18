@@ -18,7 +18,7 @@ jobs:
       - name: Bind both private source trees to exact Git root SHAs
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD:compiler)" = "5c743b6e8c6f95e868bf81c0f890258f532660aa"
+          test "$(git rev-parse HEAD:compiler)" = "3c73a67b3ccc5d836d7c91c7a83c7901b57bd2da"
           test "$(git rev-parse HEAD:checker)" = "6c64436c678f4a222969a0fef65381653257c947"
           git rev-parse HEAD
           git rev-parse HEAD:compiler
