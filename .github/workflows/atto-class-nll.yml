@@ -54,7 +54,7 @@ jobs:
           0d6ab98e86cb7a50fd3c8e317151f5aef768b35f src/visibility_lower.rs
           ec5478562f582553633f657c575b0e8518f03730 src/wasm.rs
           86fc6a6598d339a3fae5e762f983ea95e2e472d9 src/wasm/generator_runtime.rs
-          a7d6ff44cbf3ebe4ae843650bee242245322f5dd tests/checked_handle_prefix_syntax.rs
+          62e06ccd5352ab7dbe25e0b7968639500548ff46 tests/checked_handle_prefix_syntax.rs
           5357bd36801dee4e771d0a2fea8e54ff5c579ad0 tests/class_loan_typed_ir.rs
           52fbdc5b7a310c4d37bf5e81d667497c64def8ad tests/fixtures/fail/184-nll-retain-loan-through-nested-block.atto
           41b50fcf559cbd1df6abb38c47eb9234175fe7cf tests/fixtures/fail/185-nll-later-branch-loan-use.atto
@@ -70,7 +70,7 @@ jobs:
           0d9c65ea800aa0314ce650d6464104c9bd14442f tests/fixtures/fail/195-star-pointer-sigil-disallowed.atto
           81d6b9fb7ff759eae46563fea8c15f898c68ff76 tests/fixtures/fail/196-star-pointer-deref-disallowed.atto
           2a83a78dba713b5d0de60d144d927cd50e67c488 tests/fixtures/fail/197-ampersand-borrow-expression-disallowed.atto
-          38d0ccd0c72942905555da015a778873ec9a12ec tests/fixtures/fail/checked-handle-dead-branch-reject.atto
+          58372ca777f42c7bd4579c5b7c6c378c73ccc8e6 tests/fixtures/fail/checked-handle-dead-branch-reject.atto
           122d00ef3c3c697021fa450647c99487117a6097 tests/fixtures/fail/checked-handle-deref-compact.atto
           29bfb3523d58baeb70cedb4e04ddc4696d045d3a tests/fixtures/fail/checked-handle-lambda-capture-reject.atto
           938a63c4993270be3133681f414d658aaf15d0dd tests/fixtures/fail/checked-handle-mixed-rt-bang-reject.atto
@@ -87,7 +87,7 @@ jobs:
           add947bcbe81cbf7239542ce2f4d16247ced6fb1 tests/fixtures/pass/188-multiply-still-not-dereference.atto
           EXPECTED_SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=277d25051b8d6ec8e0f8bb3d737dcc2922daeca1"
+          echo "source_head=88840efa47b2e4eecb55844cd79a6d7538b8227a"
           echo "selected_blobs=62; 100% selected source Git blobs matched"
           echo "Focused compiler/fixture source slice, not full repository mirror"
       - name: Install Rust 1.85.1 and wasm32, formatter, Clippy
