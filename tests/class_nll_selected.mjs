@@ -79,7 +79,14 @@ const fail = [
   "194-shared-type-requires-proof.atto",
   "195-star-pointer-sigil-disallowed.atto",
   "196-star-pointer-deref-disallowed.atto",
-  "197-ampersand-borrow-expression-disallowed.atto"
+  "197-ampersand-borrow-expression-disallowed.atto",
+  "checked-handle-ref-bang.atto",
+  "checked-handle-deref-compact.atto",
+  "checked-handle-unref-grouped.atto",
+  "checked-handle-rt-ref.atto",
+  "checked-handle-rt-deref.atto",
+  "checked-handle-rt-unref.atto",
+  "checked-handle-ref-mut-disallowed.atto"
 ];
 let nativeComparisons = 0;
 for (const [kind, names] of [['pass', pass], ['fail', fail]]) {
