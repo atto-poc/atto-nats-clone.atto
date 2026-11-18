@@ -1,4 +1,4 @@
-name: Atto full 724-blob exact-tree compiler, native and browser conformance
+name: Atto full 727-blob exact-tree compiler, native and browser conformance
 on:
   push:
     branches: [ci/fulltree-record-bracket-db700424-20261117]
@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "carrier_head=$(git rev-parse HEAD)"
-          test "$(git ls-files | wc -l | tr -d '[:space:]')" = 728
+          test "$(git ls-files | wc -l | tr -d '[:space:]')" = 730
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
           export GIT_INDEX_FILE="$tmp/index"
@@ -28,11 +28,11 @@ jobs:
             .github/workflows/atto-record-bracket-p0.yml \
             .github/workflows/atto-fulltree-record-db700424.yml
           actual="$(git write-tree)"
-          expected="f9e811f7a0797498e83216dda3224a947e4493f8"
+          expected="f0138617848f05ea3596f9e41573f2cf9f1a035c"
           test "$actual" = "$expected" || { echo "TREE MISMATCH: $actual != $expected"; exit 1; }
           git fsck --full --strict --no-reflogs
-          echo "VERIFIED source HEAD 416912b77f080b9f7e465892c938768512c54fa7 (new tests only)"
-          echo "VERIFIED exact source root $actual (725 blobs, tests only)"
+          echo "VERIFIED source HEAD 2f5ee788ef6647b8c0ded5fae6c1ddb3121e8342 (new tests only)"
+          echo "VERIFIED exact source root $actual (727 blobs, tests only)"
   full-rust:
     needs: source-provenance
     runs-on: ubuntu-24.04
@@ -57,6 +57,25 @@ jobs:
         run: cargo check --locked --all-targets
       - name: Whole-tree browser compiler tests (all targets)
         run: cargo test --locked --all-targets
+  record-properties:
+    needs: source-provenance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pin Rust property-test toolchain
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.85.1
+          rustup default 1.85.1
+      - name: Execute property and ownership contract tests
+        run: cargo test --locked --test record_layout_properties --test record_ownership_isolation
+      - name: Format new property/ownership tests
+        run: rustfmt --edition 2021 --check tests/record_layout_properties.rs tests/record_ownership_isolation.rs
+      - name: Strict Clippy on new property/ownership tests
+        run: cargo clippy --locked --test record_layout_properties --test record_ownership_isolation -- -D warnings
   hygiene:
     needs: source-provenance
     runs-on: ubuntu-24.04
