@@ -1,0 +1,92 @@
+name: SHA-bound Atto compiler to independent SSA loan checker
+on:
+  push:
+    branches: [ci/atto-external-ssa-271-20261117]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  independent-loan-ssa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Bind both private source trees to exact Git root SHAs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:compiler)" = "81b5d072afb84b7bdc12999c50ab7d99541d5656"
+          test "$(git rev-parse HEAD:checker)" = "ca7b4157b3708e6ec2433a40c48d57178646663e"
+          git rev-parse HEAD
+          git rev-parse HEAD:compiler
+          git rev-parse HEAD:checker
+      - name: Install pinned Rust 1.85.1, Rustfmt, Clippy and Wasm target
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
+          rustup default 1.85.1
+          rustc --version
+      - name: Rustfmt exact compiler/checker bridge sources
+        run: |
+          rustfmt --edition 2021 --check compiler/src/check/loan_cfg_wire_v1.rs compiler/src/bin/atto_loan_cfg_export.rs compiler/tests/loan_cfg_wire_v1.rs
+          rustfmt --edition 2021 --check checker/src/atto_compiler_cfg_bridge_v1.rs checker/src/bin/atto_cfg_ssa_check.rs checker/tests/atto_compiler_cfg_bridge_v1.rs
+      - name: Strict Clippy on both independent implementations
+        run: |
+          cargo clippy --locked --manifest-path compiler/Cargo.toml --lib --bin attoc --bin atto-loan-cfg-export -- -D warnings
+          cargo clippy --locked --manifest-path checker/Cargo.toml --all-targets -- -D warnings
+      - name: Native Rust compiler and independent checker test suites
+        run: |
+          cargo test --locked --manifest-path compiler/Cargo.toml --all-targets
+          cargo test --locked --manifest-path checker/Cargo.toml --all-targets
+      - name: Export REAL checked AttoLang guest CFGs and consume with independent SSA
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path compiler/Cargo.toml --bins
+          cargo build --locked --release --manifest-path checker/Cargo.toml --bin atto_cfg_ssa_check
+          compiler/target/release/atto-loan-cfg-export compiler/tests/fixtures/pass/ownership-borrow-external-ssa-straight.atto > /tmp/straight.cfg
+          compiler/target/release/atto-loan-cfg-export compiler/tests/fixtures/pass/ownership-borrow-external-ssa-branches.atto > /tmp/branches.cfg
+          grep -q '^ATTO_LOAN_CFG_V1$' /tmp/straight.cfg
+          grep -q '^ATTO_LOAN_CFG_V1$' /tmp/branches.cfg
+          checker/target/release/atto_cfg_ssa_check /tmp/straight.cfg | tee /tmp/straight.result
+          checker/target/release/atto_cfg_ssa_check /tmp/branches.cfg | tee /tmp/branches.result
+          grep -q '^SSA_DIAGNOSTIC_OK main ' /tmp/straight.result
+          grep -q '^SSA_DIAGNOSTIC_OK main ' /tmp/branches.result
+          if compiler/target/release/atto-loan-cfg-export compiler/tests/fixtures/fail/ownership-borrow-nll-live-after-mutation.atto > /tmp/unsafe.cfg; then
+            echo 'ERROR: production compiler permitted an unsafe loan guest' >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          rows=Path('/tmp/straight.cfg').read_text().splitlines()
+          for i,line in enumerate(rows):
+              f=line.split('|')
+              if len(f)==12 and f[0]=='P' and f[8]!='-':
+                  f[8]='999:999'
+                  rows[i]='|'.join(f)
+                  break
+          else:
+              raise SystemExit('No typed guest loan read to mutate')
+          Path('/tmp/invalid.cfg').write_text('\n'.join(rows)+'\n')
+          PY
+          if checker/target/release/atto_cfg_ssa_check /tmp/invalid.cfg; then
+            echo 'ERROR: independent checker accepted forged loan provenance' >&2
+            exit 1
+          fi
+          echo 'PASS: real source -> checked CFG -> independent SSA and forged fact rejection'
+      - name: Real native and browser Wasm compiler builds and guest conformance
+        working-directory: compiler
+        env:
+          ATTOC: target/release/attoc
+        run: |
+          cargo rustc --locked --release --lib --target wasm32-unknown-unknown --crate-type cdylib -- -C link-arg=--max-memory=67108864
+          node tests/scalar_nll_selected.mjs
+          node tests/conformance.mjs
+          node tests/ownership_wasm.mjs
+          node tests/target_syntax_wasm.mjs
+      - name: Actual Chromium compiler and guest worker E2E
+        working-directory: compiler
+        run: |
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium)"
+          node tests/browser-e2e.mjs
