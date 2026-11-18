@@ -34,7 +34,7 @@ jobs:
           58248b23c28486a220f501f5826b59f3edf88499 src/check/generator_lower.rs
           d14fd3108955435c4c176d9aa605a4b8f7b88236 src/check/generator_lower/liveness.rs
           be35793bf378e59c9f48a22829205fe7df960b0b src/check/lambda_types.rs
-          15629d3f67efd7551fa4c7b125d005671452a91e src/check/loan_liveness.rs
+          30bb2148ebf646c3a737e80ba9aa870166d7232c src/check/loan_liveness.rs
           60bc6cfc0cee7bafc204cef7e648d5970d2582a6 src/detached_io.rs
           b9a5b982251315604e90680066bbbbfc49ab1a2a src/diag.rs
           8d95753c2a759cb0ccc7245a761f4ab558ccb6ff src/generator_cfg.rs
