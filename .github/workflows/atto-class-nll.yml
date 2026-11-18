@@ -1,0 +1,89 @@
+name: Atto class NLL exact-blob native and Wasm compiler guests
+on:
+  push:
+    branches:
+      - ci/atto-class-nll-20261117
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compiler-guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify all 34 exact source Git blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(find src -type f | wc -l | tr -d '[:space:]')" = "28"
+          while read -r sha path; do
+            test -f "$path"
+            test "$(git hash-object "$path")" = "$sha" || { echo "SHA mismatch: $path"; exit 1; }
+          done <<'EXPECTED_SOURCE'
+          387853d3838d48e0c89d77fbecfcd41d53fbd4ca Cargo.lock
+          7bcb27474e87c1f05d6f96acf8a6a6c75ac4bcef Cargo.toml
+          b170ae743ce4883d2e0fbd637b8aef674e764cf9 src/any_type_lower.rs
+          2357269ec23a289a227747be6e46aa53c3a5613a src/ast.rs
+          443ed2208ffd04f47f4abedaa2622c70b5a06a00 src/bin/attoc.rs
+          6cb554999fce9ef4bb0105aacdd53a2a513772ee src/check.rs
+          de2aeca4dc9636bdb39acb4690bc80efd488cb0b src/check/callable_ir.rs
+          f04a89b4911df5b073f979a54215749151eb1ccf src/check/direct_lambda.rs
+          58248b23c28486a220f501f5826b59f3edf88499 src/check/generator_lower.rs
+          d14fd3108955435c4c176d9aa605a4b8f7b88236 src/check/generator_lower/liveness.rs
+          be35793bf378e59c9f48a22829205fe7df960b0b src/check/lambda_types.rs
+          15629d3f67efd7551fa4c7b125d005671452a91e src/check/loan_liveness.rs
+          60bc6cfc0cee7bafc204cef7e648d5970d2582a6 src/detached_io.rs
+          b9a5b982251315604e90680066bbbbfc49ab1a2a src/diag.rs
+          8d95753c2a759cb0ccc7245a761f4ab558ccb6ff src/generator_cfg.rs
+          28e20b83c50f3c8926930ec34b567b699371a377 src/generator_frame.rs
+          08598023159a3d3373bef12cf629ea328c9242bf src/io_shorthand.rs
+          13e6beb5dbae17a84fff71ddc7368fed7282df5e src/lexer.rs
+          b575a1eb9c4aaca40794c9e48a30b2ff6bdec24b src/lib.rs
+          2b6980112ef6018df3525267dafce9087c4e9f22 src/module_lower.rs
+          a41027d5f19f15e4fb7ce9a759d63e578d7246c4 src/nominal_lower.rs
+          3d9dc65097a7c0f303321a9eab92a5911dd4ece8 src/parser.rs
+          38a6cbd4495887c76cbf1cee26b1d0d65e6070be src/routine_lower.rs
+          eae26a28f0453e660ae2cfee933b28fca0b8fa24 src/shape_lower.rs
+          109f12ca8df6dc5fe4186374a84d7c10ca3d1ec8 src/state_admission.rs
+          ff85d685ff6f4a1c5bf24154244ee06231851c7c src/target_syntax.rs
+          ae94ba2232ce26f7da37adcbf77d9ba800f33f63 src/target_typed.rs
+          0d6ab98e86cb7a50fd3c8e317151f5aef768b35f src/visibility_lower.rs
+          1a7a48f5e5fb36dd19b4ce4623a365b71378abe2 src/wasm.rs
+          86fc6a6598d339a3fae5e762f983ea95e2e472d9 src/wasm/generator_runtime.rs
+          52fbdc5b7a310c4d37bf5e81d667497c64def8ad tests/fixtures/fail/184-nll-retain-loan-through-nested-block.atto
+          41b50fcf559cbd1df6abb38c47eb9234175fe7cf tests/fixtures/fail/185-nll-later-branch-loan-use.atto
+          240ac96968fa2dc59897f1b1e0782e936ada45df tests/fixtures/pass/184-nll-reader-then-writer.atto
+          ac84b9fd9edffbb41fd20f4e031d02e48c866139 tests/fixtures/pass/185-nll-unused-loan-then-move.atto
+          EXPECTED_SOURCE
+          git fsck --full --strict --no-reflogs
+          echo "source_head=9cb8d2014bfe8e5f1e9c5dd91c33ebf4ac934d48"
+          echo "selected_blobs=34; 100% selected source Git blobs matched"
+          echo "Focused compiler/fixture source slice, not full repository mirror"
+      - name: Install Rust 1.85.1 and wasm32, formatter, Clippy
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --target wasm32-unknown-unknown
+          rustup component add rustfmt clippy --toolchain 1.85.1
+          rustup default 1.85.1
+      - name: Install Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Check new class loan scanner rustfmt
+        run: rustfmt --edition 2021 --check src/check/loan_liveness.rs
+      - name: Clippy native compiler source
+        run: cargo clippy --locked --lib --bin attoc -- -D warnings
+      - name: Rust compiler library tests
+        run: cargo test --locked --lib
+      - name: Native release compiler
+        run: cargo build --locked --release --bin attoc
+      - name: Independent standalone wasm32 release compiler
+        run: |
+          cargo rustc --locked --release --lib --target wasm32-unknown-unknown --crate-type cdylib -- -C link-arg=--max-memory=67108864
+          sha256sum target/wasm32-unknown-unknown/release/atto_compiler.wasm
+      - name: Execute actual class-loan NLL guest regressions and differential native/Wasm decisions
+        env:
+          ATTOC: target/release/attoc
+        run: node tests/class_nll_selected.mjs
