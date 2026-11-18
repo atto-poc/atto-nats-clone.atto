@@ -59,7 +59,7 @@ jobs:
           ac84b9fd9edffbb41fd20f4e031d02e48c866139 tests/fixtures/pass/185-nll-unused-loan-then-move.atto
           EXPECTED_SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=9cb8d2014bfe8e5f1e9c5dd91c33ebf4ac934d48"
+          echo "source_head=f579bf759b3e7fa84359c12e84111c33fb905d6b"
           echo "selected_blobs=34; 100% selected source Git blobs matched"
           echo "Focused compiler/fixture source slice, not full repository mirror"
       - name: Install Rust 1.85.1 and wasm32, formatter, Clippy
