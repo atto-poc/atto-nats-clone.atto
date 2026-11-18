@@ -28,10 +28,10 @@ jobs:
             .github/workflows/atto-record-bracket-p0.yml \
             .github/workflows/atto-fulltree-record-db700424.yml
           actual="$(git write-tree)"
-          expected="943b6a4bfb1e4e3c9eac1ceae9e1a252c2b21794"
+          expected="f9e811f7a0797498e83216dda3224a947e4493f8"
           test "$actual" = "$expected" || { echo "TREE MISMATCH: $actual != $expected"; exit 1; }
           git fsck --full --strict --no-reflogs
-          echo "VERIFIED source HEAD e1e6e77ac8dc1613556e43677cebe7822ce7701e (new tests only)"
+          echo "VERIFIED source HEAD 416912b77f080b9f7e465892c938768512c54fa7 (new tests only)"
           echo "VERIFIED exact source root $actual (725 blobs, tests only)"
   full-rust:
     needs: source-provenance
@@ -46,6 +46,11 @@ jobs:
           rustup toolchain install 1.85.1 --profile minimal
           rustup default 1.85.1
           rustc --version
+          rustup component add rustfmt clippy --toolchain 1.85.1
+      - name: Strict format for new test
+        run: rustfmt --edition 2021 --check tests/record_bracket_boundaries.rs
+      - name: Strict Clippy for new test
+        run: cargo clippy --locked --test record_bracket_boundaries -- -D warnings
       - name: New closed Record boundary regression tests
         run: cargo test --locked --test record_bracket_boundaries
       - name: Whole-tree browser compiler check (all targets)
