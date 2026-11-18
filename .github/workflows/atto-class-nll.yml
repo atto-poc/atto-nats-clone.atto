@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify all 43 exact source Git blobs
+      - name: Verify all 44 exact source Git blobs
         shell: bash
         run: |
           set -euo pipefail
@@ -66,10 +66,11 @@ jobs:
           ac84b9fd9edffbb41fd20f4e031d02e48c866139 tests/fixtures/pass/185-nll-unused-loan-then-move.atto
           357ac12b5ae95cd0d81247681ddaace6d40a63de tests/fixtures/pass/186-nll-permanent-provenance-owned-owner.atto
           d3a4a03b4965af9364cffc2003930e4ddc87eea6 tests/fixtures/pass/187-nll-typed-class-borrow-markers.atto
+          faee8e0a0518dfb347be66f6cb8aa41ba2b2c87b tests/class_loan_typed_ir.rs
           EXPECTED_SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=3619ca01665e9a916a358ed0215580d54831a72e"
-          echo "selected_blobs=43; 100% selected source Git blobs matched"
+          echo "source_head=966ba6bcea76537ec2ccbaafe0ca13b2a2b3b5f2"
+          echo "selected_blobs=44; 100% selected source Git blobs matched"
           echo "Focused compiler/fixture source slice, not full repository mirror"
       - name: Install Rust 1.85.1 and wasm32, formatter, Clippy
         run: |
@@ -86,6 +87,8 @@ jobs:
         run: cargo clippy --locked --lib --bin attoc
       - name: Rust compiler library tests
         run: cargo test --locked --lib
+      - name: Typed class-loan provenance integration tests
+        run: cargo test --locked --test class_loan_typed_ir
       - name: Native release compiler
         run: cargo build --locked --release --bin attoc
       - name: Independent standalone wasm32 release compiler
