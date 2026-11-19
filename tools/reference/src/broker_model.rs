@@ -221,11 +221,15 @@ impl RouterModel {
     }
 
     pub fn subscribe(&mut self, subscription: Subscription) -> Result<(), ModelError> {
-        if !crate::valid_subscribe_pattern(&subscription.subject)
+        // Mirror SUB wire admission, including strictly positive SIDs and
+        // queue-group names without wildcard/control characters. Otherwise
+        // the reference router can report routing for unadmittable clients.
+        if subscription.id == 0
+            || !crate::valid_subscribe_pattern(&subscription.subject)
             || subscription
                 .queue
                 .as_ref()
-                .is_some_and(|q| q.is_empty() || q.chars().any(char::is_whitespace))
+                .is_some_and(|q| !crate::valid_queue_name(q))
         {
             return Err(ModelError::InvalidAck);
         }
