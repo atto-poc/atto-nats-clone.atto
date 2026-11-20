@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - ci/closed-record-fixed-wasm-20261117
+      - ci/canonical-of-factories-20261119
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,11 +15,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify 37 exact source blob hashes
+      - name: Verify 38 exact source blob hashes
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git ls-files | grep -v '^.github/' | wc -l | tr -d '[:space:]')" = "37"
+          test "$(git ls-files | grep -v '^.github/' | wc -l | tr -d '[:space:]')" = "38"
           while read -r sha path; do
             test -f "$path"
             test "$(git hash-object "$path")" = "$sha" || { echo "source SHA mismatch: $path"; exit 1; }
@@ -28,14 +29,14 @@ jobs:
           827c96066b9268b3df36f82659dd5d5b421e8a93 src/any_type_lower.rs
           f65edb998fc5a9d401c6b6cf8b1136e5afd07b2a src/ast.rs
           443ed2208ffd04f47f4abedaa2622c70b5a06a00 src/bin/attoc.rs
-          f4f5ac809db3e47d24a4a5bdc95df6419b5a1dbe src/check.rs
+          e2367dda36dd77629712eaafa54ce77331991085 src/check.rs
           de2aeca4dc9636bdb39acb4690bc80efd488cb0b src/check/callable_ir.rs
           69cd0663cf5b2d1c3ad2e3ee9c0f881c19d2db65 src/check/direct_lambda.rs
           58248b23c28486a220f501f5826b59f3edf88499 src/check/generator_lower.rs
           d14fd3108955435c4c176d9aa605a4b8f7b88236 src/check/generator_lower/liveness.rs
           be35793bf378e59c9f48a22829205fe7df960b0b src/check/lambda_types.rs
           986127ae1734f45cf83a73a987541c9adfccdbbe src/closed_record_guest.rs
-          545293a66807b1d9b2456add68e0025af267159c src/collection_types.rs
+          ec65b8f4218d3d10f41edf52a12446e8a8eb9dd9 src/collection_types.rs
           60bc6cfc0cee7bafc204cef7e648d5970d2582a6 src/detached_io.rs
           b9a5b982251315604e90680066bbbbfc49ab1a2a src/diag.rs
           8d95753c2a759cb0ccc7245a761f4ab558ccb6ff src/generator_cfg.rs
@@ -45,7 +46,7 @@ jobs:
           830287bbe575327fbbf53e2c70960f64bdc72f68 src/lib.rs
           70b05331c9d056b6cfa7609eb2610a63a29951b3 src/module_lower.rs
           68094f8a30ae5b85c8330f9c9adf3087098bc24b src/nominal_lower.rs
-          907940a198a104458edb1a22d7137365ae0b128e src/parser.rs
+          3319b244d983e30ca571272696110037c3c9edef src/parser.rs
           df508bf0585992de8f661b101299d537e87e5bad src/record_struct_layout.rs
           97619256b73743cd1768380b5a8f1021bf316fb3 src/routine_lower.rs
           85837962b40de5dd3e356c76129ae0bc43b0b989 src/shape_lower.rs
@@ -55,16 +56,17 @@ jobs:
           33d97ab76697a7ac050c7030763c75b245e84256 src/visibility_lower.rs
           1a7a48f5e5fb36dd19b4ce4623a365b71378abe2 src/wasm.rs
           86fc6a6598d339a3fae5e762f983ea95e2e472d9 src/wasm/generator_runtime.rs
-          310cb53a74ed9288b4e844613cc80285626fc69b tests/closed_record_guest.mjs
+          ae11efbbdbadd75950ad84b9c2ea7daec823109e tests/closed_record_guest.mjs
           95aed17c07a2ee2f4c077291f77afaf2e785ffc8 tests/closed_record_guest.rs
+          21005feac67b94e3647230b70aa8d315c1e8a79a tests/canonical_of_factories.rs
           9312e22bf24d010be139755b356b51cbfea964bd tests/inline_collection_types.rs
           fa31782a936c806e28b52c21def1c6d47d575749 tests/inline_collections_syntax.rs
           e6c0196aab728ab89bb6ad07a4e68d6cd69457dc tests/record_struct_layout.rs
           SOURCE
           git fsck --full --strict --no-reflogs
-          echo "source_head=3ae773d5b7c666b8bf683c5fd4e5914917113b35"
-          echo "source_root=8b1bc50d1d99a6126500feeeaa9f6a32b65b120b"
-          echo "selected_blobs=37 of 723"
+          echo "source_head=c8a37762082d91d4234614e356aac17e257f3ef4"
+          echo "source_root=eb0f710f9b943afe57302cea548987a900d887ae"
+          echo "selected_blobs=38 source blobs (focused mirror; not full tree)"
       - name: Install Rust 1.85.1 wasm32 and tools
         run: |
           rustup toolchain install 1.85.1 --profile minimal --target wasm32-unknown-unknown
@@ -75,13 +77,13 @@ jobs:
         with:
           node-version: "22"
       - name: Focused parser, Record layout and real guest compile tests
-        run: cargo test --locked --test inline_collections_syntax --test inline_collection_types --test record_struct_layout --test closed_record_guest
+        run: cargo test --locked --test inline_collections_syntax --test inline_collection_types --test record_struct_layout --test closed_record_guest --test canonical_of_factories
       - name: Existing Rust library regressions
         run: cargo test --locked --lib
       - name: Check newly introduced code formatting
-        run: rustfmt --edition 2021 --check src/closed_record_guest.rs tests/closed_record_guest.rs
+        run: rustfmt --edition 2021 --check src/closed_record_guest.rs tests/closed_record_guest.rs tests/canonical_of_factories.rs
       - name: Strict compiler Clippy including guest tests
-        run: cargo clippy --locked --lib --test closed_record_guest -- -D warnings
+        run: cargo clippy --locked --lib --test closed_record_guest --test canonical_of_factories -- -D warnings
       - name: Native attoc release compiler
         run: cargo build --locked --release --bin attoc
       - name: Real browser wasm32 compiler release
