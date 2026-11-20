@@ -179,7 +179,7 @@ fn rejected_fields_and_ownership_do_not_emit_guest_wasm() {
             return r.x;
         }
     "#,
-        "E_OWNERSHIP",
+        "E_IMMUTABLE",
     );
 }
 
@@ -417,7 +417,6 @@ fn quoted_key_unicode_and_empty_fields_are_not_normalized_or_conflated() {
     );
 }
 
-
 #[test]
 fn dot_and_static_bracket_share_exact_typed_field_offset_and_type() {
     use atto_compiler::ast::Type;
@@ -443,25 +442,38 @@ fn dot_and_static_bracket_share_exact_typed_field_offset_and_type() {
     closed_record_guest::lower(&mut lowered, &collected).unwrap();
     let typed = check::check(&lowered).unwrap();
     let main = typed.funcs.iter().find(|f| f.name == "main").unwrap();
-    let reads: Vec<(u32, Type)> = main.body.iter().filter_map(|stmt| {
-        match stmt {
+    let reads: Vec<(u32, Type)> = main
+        .body
+        .iter()
+        .filter_map(|stmt| match stmt {
             TStmt::Expr(v) => match &v.e {
                 TExpr::FieldGet { offset, .. } => Some((*offset, v.ty)),
                 _ => None,
             },
             _ => None,
-        }
-    }).collect();
-    assert_eq!(reads.len(), 3, "both notations should use typed direct-offset reads");
-    assert_eq!(reads[0], reads[1], "dot and quoted field name have one type and offset");
+        })
+        .collect();
+    assert_eq!(
+        reads.len(),
+        3,
+        "both notations should use typed direct-offset reads"
+    );
+    assert_eq!(
+        reads[0], reads[1],
+        "dot and quoted field name have one type and offset"
+    );
     assert_eq!(reads[0].1, Type::Int);
     assert_eq!(reads[2].1, Type::Str);
-    assert_ne!(reads[0].0, reads[2].0, "distinct fields cannot alias a slot");
+    assert_ne!(
+        reads[0].0, reads[2].0,
+        "distinct fields cannot alias a slot"
+    );
 }
 
 #[test]
 fn decoded_escaped_field_names_are_exactly_equivalent() {
-    wasm(r#"
+    wasm(
+        r#"
         pub fnc main(): int {
             let Record headers = {
                 "x-y": 41,
@@ -470,24 +482,32 @@ fn decoded_escaped_field_names_are_exactly_equivalent() {
             };
             return headers["x\u{2d}y"] + headers["has\"quote"];
         }
-    "#);
-    invalid(r#"
+    "#,
+    );
+    invalid(
+        r#"
         pub fnc main(): int {
             let Record headers = {"x-y": 1, "x\u{2d}y": 2};
             return 0;
         }
-    "#, "E_DUPLICATE");
-    invalid(r#"
+    "#,
+        "E_DUPLICATE",
+    );
+    invalid(
+        r#"
         pub fnc main(): int {
             let Record headers = {"x-y": 42};
             return headers["x\u{zz}y"];
         }
-    "#, "E_STRING");
+    "#,
+        "E_STRING",
+    );
 }
 
 #[test]
 fn static_bracket_read_infers_field_type_in_return_checker() {
-    invalid(r#"
+    invalid(
+        r#"
         pub fnc main(): int {
             let Record headers = {
                 "content-type": "application/json",
@@ -495,28 +515,104 @@ fn static_bracket_read_infers_field_type_in_return_checker() {
             };
             return headers["content-type"];
         }
-    "#, "E_TYPE");
-    wasm(r#"
+    "#,
+        "E_TYPE",
+    );
+    wasm(
+        r#"
         pub fnc main(): int {
             let Record headers = {"content-type": "application/json", status_code: 42};
             return headers["status_code"];
         }
-    "#);
+    "#,
+    );
+}
+
+
+#[test]
+fn checked_owned_scalar_record_writes_emit_guest_wasm() {
+    for source in [
+        r#"pub fnc main(): int {
+            let mut Record r = {foo: 1};
+            r["foo"] = 42;
+            return r.foo;
+        }"#,
+        r#"pub fnc main(): int {
+            val mut Record r = {"content-type": 1};
+            r["content-type"] = 42;
+            return r["content-type"];
+        }"#,
+        r#"pub fnc main(): int {
+            let mut Record r = {foo: 1, bar: 9};
+            r.foo = 33;
+            return r["foo"] + r.bar;
+        }"#,
+        r#"pub fnc main(): int {
+            let mut Record r = {"": 1, "é": 2, "é": 3};
+            r[""] = 37;
+            r["é"] = 3;
+            return r[""] + r["é"] + r["é"];
+        }"#,
+    ] {
+        wasm(source);
+    }
+}
+
+#[test]
+fn record_write_fail_closed_immutable_type_missing_or_computed() {
+    for (source, code) in [
+        (r#"pub fnc main(): int { let Record r={foo:1}; r["foo"]=42; return 0; }"#, "E_IMMUTABLE"),
+        (r#"pub fnc main(): int { val Record r={foo:1}; r.foo=42; return 0; }"#, "E_IMMUTABLE"),
+        (r#"pub fnc main(): int { let mut Record r={foo:1}; r["bar"]=42; return 0; }"#, "E_NO_FIELD"),
+        (r#"pub fnc main(): int { let mut Record r={foo:1}; r["foo"]="bad"; return 0; }"#, "E_TYPE"),
+        (r#"pub fnc main(): int { let mut Record r={foo:1}; let string key="foo"; r[key]=42; return 0; }"#, "E_UNSUPPORTED"),
+        (r#"pub fnc main(): int { let mut Record r={foo:1}; r[0]=42; return 0; }"#, "E_UNSUPPORTED"),
+        (r#"pub fnc main(): int { let mut Record r={foo:1}; r["f"+"oo"]=42; return 0; }"#, "E_UNSUPPORTED"),
+        (r#"pub fnc main(): int { let mut Record r={foo:1}; val moved=take! r; r["foo"]=42; return 0; }"#, "E_MOVED"),
+        (r#"pub fnc main(): int { let mut Record r={foo:1}; val reader=borrow! r; r["foo"]=42; return 0; }"#, "E_BORROW"),
+        (r#"define struct Point as int foo; end pub fnc main(): int { let mut p=Point{foo:1}; p["foo"]=42; return 0; }"#, "E_UNSUPPORTED"),
+        (r#"define struct Point as int foo; end pub fnc main(): int { val p=Point{foo:1}; return p["foo"]; }"#, "E_UNSUPPORTED"),
+    ] {
+        invalid(source,code);
+    }
+}
+
+#[test]
+fn index_write_retains_field_type_and_lexical_class_identity() {
+    let p = Parser::new(lexer::lex(
+        r#"pub fnc main(): int {
+            let mut Record r={foo:1,"a-b":9};
+            r["a-b"]=42;
+            return r["a-b"];
+        }"#).unwrap()).parse_program().unwrap();
+    let checked = collection_types::analyze(&p).unwrap();
+    let mut lowered=p.clone();
+    closed_record_guest::lower(&mut lowered, &checked).unwrap();
+    assert!(matches!(&lowered.funcs[0].body.last().unwrap(),
+        Stmt::Return(Some(v),_) if matches!(&v.kind,ExprKind::Index(_, _))));
+    assert!(lowered.classes.iter().any(|c| c.name.starts_with(
+        closed_record_guest::PRIVATE_PREFIX)));
 }
 
 #[test]
 fn nested_field_index_and_computed_map_key_stay_fail_closed() {
-    invalid(r#"
+    invalid(
+        r#"
         pub fnc main(): int {
             let Record headers = {"content-type": 42};
             return headers["content-type"][0];
         }
-    "#, "E_UNSUPPORTED");
-    invalid(r#"
+    "#,
+        "E_UNSUPPORTED",
+    );
+    invalid(
+        r#"
         pub fnc main(): int {
             let Record headers = {"content-type": 42};
             let string field = "content-type";
             return headers[field];
         }
-    "#, "E_UNSUPPORTED");
+    "#,
+        "E_UNSUPPORTED",
+    );
 }
