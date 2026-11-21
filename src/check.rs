@@ -2650,9 +2650,10 @@ impl<'a> FnCx<'a> {
         // but are immutable after construction in this first profile.
         // Do not expose class-based mutable write-through via borrow! mut.
         if mutable && matches!(owner_ty, Type::Class(c)
-            if self.g.classes[c as usize].name.starts_with(crate::closed_record_guest::PRIVATE_PREFIX)) {
+            if self.g.classes[c as usize].name.starts_with(crate::closed_record_guest::PRIVATE_PREFIX)
+                || self.g.classes[c as usize].name.starts_with(crate::fixed_sequence_guest::PRIVATE_PREFIX)) {
             return Err(Diagnostic::new(pos, "E_BORROW",
-                "closed Record mutable borrowing requires a verified Record mutation/ownership ABI"));
+                "compiler-owned Record/Array/Tuple storage cannot be mutably borrowed without a verified mutation/ownership ABI"));
         }
         if self.loans.contains_key(&owner) {
             return Err(Diagnostic::new(pos, "E_BORROW", "reborrowing a borrowed handle requires a verified lifetime contract"));
@@ -3129,6 +3130,10 @@ impl<'a> FnCx<'a> {
             },
             ExprKind::Unary(..) | ExprKind::Trap(..) | ExprKind::Ownership(..) | ExprKind::Binary(..) | ExprKind::Ternary(..)
             | ExprKind::Propagate(..) => unreachable!("handled by expr"),
+            ExprKind::Call(name, _)
+                if matches!(name.as_str(), "@builtin/Array.of" | "@builtin/List.of") =>
+                return Err(Diagnostic::new(pos, "E_UNSUPPORTED",
+                    "Array.of/List.of guest allocation is not implemented for this compiler profile")),
             ExprKind::Call(name, _) if matches!(name.as_str(), "Ok" | "Err" | "Some" | "None") =>
                 return Err(type_err(pos, format!("'{name}' requires a contextual Result/Option type"))),
             ExprKind::Call(name, args) => self.call(name, args, pos)?,
@@ -3193,36 +3198,12 @@ impl<'a> FnCx<'a> {
             ExprKind::MethodCall(base, name, args) => self.method_call(base, name, args, pos)?,
             ExprKind::Array(_) => return Err(Diagnostic::new(pos, "E_UNSUPPORTED",
                 "array/list literals are parsed but not yet lowered to browser Wasm")),
-            ExprKind::Record(_) | ExprKind::Map(_) | ExprKind::EmptyBraces | ExprKind::Tuple(_) =>
+            ExprKind::Record(_) | ExprKind::Map(_) | ExprKind::Entry(_, _) |
+            ExprKind::Symbol(_) | ExprKind::EmptyBraces | ExprKind::Tuple(_) =>
                 return Err(Diagnostic::new(pos, "E_UNSUPPORTED",
                     "record, map and tuple literals are parsed but require checked collection types and guest allocation")),
-            ExprKind::Index(receiver, key) => {
-                // Bracket indexing is NOT interchangeable with Map lookup or
-                // class dot access. Admit only a quoted literal static field
-                // on a resolved compiler-generated closed Record value.
-                // The normal lexical checker resolves the receiver here, so
-                // shadowed names and nested blocks cannot inherit privileges
-                // from a different local with the same source spelling.
-                if !matches!(receiver.kind, ExprKind::Var(_)) {
-                    return Err(Diagnostic::new(pos, "E_UNSUPPORTED",
-                        "closed Record bracket selection requires a named receiver"));
-                }
-                let ExprKind::Str(field) = &key.kind else {
-                    return Err(Diagnostic::new(key.pos, "E_UNSUPPORTED",
-                        "computed bracket keys require separately checked Map/index lowering"));
-                };
-                let obj = self.value(receiver)?;
-                let Type::Class(c) = obj.ty else {
-                    return Err(Diagnostic::new(pos, "E_UNSUPPORTED",
-                        "bracket access is supported only for closed Record fields"));
-                };
-                if !self.g.classes[c as usize].name
-                    .starts_with(crate::closed_record_guest::PRIVATE_PREFIX) {
-                    return Err(Diagnostic::new(pos, "E_UNSUPPORTED",
-                        "indexing a nominal class or Struct is not Record field selection"));
-                }
-                self.field_get(obj, field, pos)?
-            },
+            ExprKind::Index(_, _) => return Err(Diagnostic::new(pos, "E_UNSUPPORTED",
+                "bracket selection requires a proven static closed Record receiver and literal field name")),
             ExprKind::Lambda { .. } => return Err(Diagnostic::new(pos, "E_UNSUPPORTED",
                 "lambdas are parsed but closure typing, captures, and browser Wasm lowering are not implemented")),
         })

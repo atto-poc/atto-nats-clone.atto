@@ -273,13 +273,14 @@ fn validate_resolved_type(root: &LiteralType) -> Result<(), Error> {
                     pending.push(child);
                 }
             }
-            LiteralType::Array(t) | LiteralType::List(t) => pending.push(t),
-            LiteralType::Map(k, v) => {
+            LiteralType::Array(t) | LiteralType::List(t) | LiteralType::Option(t) =>
+                pending.push(t),
+            LiteralType::Map(k, v) | LiteralType::Pair(k, v) | LiteralType::Entry(k, v) => {
                 pending.push(k);
                 pending.push(v);
             }
             LiteralType::Tuple(items) => pending.extend(items),
-            LiteralType::Int | LiteralType::Bool | LiteralType::Float | LiteralType::String => {}
+            LiteralType::Int | LiteralType::Bool | LiteralType::Float | LiteralType::String | LiteralType::Symbol => {}
         }
     }
     Ok(())

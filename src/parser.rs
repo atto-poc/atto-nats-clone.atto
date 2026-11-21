@@ -8,6 +8,7 @@
 use crate::ast::*;
 use crate::diag::{Diagnostic, Pos};
 use crate::lexer::{Tok, Token};
+use std::fmt::Write as _;
 
 pub const MAX_DEPTH: u32 = 128;
 pub const MAX_FUNCS: usize = 1024;
@@ -197,6 +198,9 @@ fn collection_type_name(name: &str) -> Option<&'static str> {
         "List" | "list" => Some("List"),
         "Array" | "array" => Some("Array"),
         "Tuple" | "tuple" => Some("Tuple"),
+        "Pair" | "pair" => Some("Pair"),
+        "Entry" | "entry" => Some("Entry"),
+        "Symbol" | "symbol" => Some("Symbol"),
         _ => None,
     }
 }
@@ -207,6 +211,7 @@ fn collection_type_name(name: &str) -> Option<&'static str> {
 fn constant_map_key(value: &Expr) -> Option<String> {
     match &value.kind {
         ExprKind::Str(s) => Some(format!("str:{s}")),
+        ExprKind::Symbol(s) => Some(format!("symbol:{s}")),
         ExprKind::Bool(b) => Some(format!("bool:{b}")),
         ExprKind::Int(Some(v)) => Some(format!("int:{v}")),
         ExprKind::Int(None) => Some("int:9223372036854775808".into()),
@@ -247,6 +252,8 @@ pub struct Parser {
     erlang_body: bool,
     state_method: bool,
     state_binder: Option<String>,
+    factories_seen: Vec<&'static str>,
+    factory_shadowing: Vec<(String, Pos)>,
 }
 
 struct TypeFirstField {
@@ -300,6 +307,8 @@ impl Parser {
             erlang_body: false,
             state_method: false,
             state_binder: None,
+            factories_seen: Vec::new(),
+            factory_shadowing: Vec::new(),
         }
     }
 
@@ -399,6 +408,9 @@ impl Parser {
         let pos = self.pos();
         match self.peek().clone() {
             Tok::Ident(s) => {
+                if matches!(s.as_str(), "Record" | "Tuple" | "Map" | "Array" | "List" | "Pair" | "Entry") {
+                    self.factory_shadowing.push((s.clone(), pos));
+                }
                 if is_reserved(&s) {
                     return Err(Diagnostic::new(
                         pos,
@@ -438,10 +450,66 @@ impl Parser {
                 let builtin = collection_type_name(n).expect("guarded builtin");
                 // Parse complete nested type arguments even in the syntax-only
                 // browser profile; never misread '<' as an expression comparison.
-                let generic = self.eat(&Tok::Lt);
+                // Bracketed positional tuple type arguments are an accepted
+                // spelling; the formatter should canonicalize Tuple[...] to
+                // Tuple<...>. Brackets do not change runtime type identity.
+                let bracket_tuple = builtin == "Tuple" && self.eat(&Tok::LBracket);
+                let generic = bracket_tuple || self.eat(&Tok::Lt);
+                let closing = if bracket_tuple { Tok::RBracket } else { Tok::Gt };
                 let mut args = Vec::new();
-                if generic {
-                    if *self.peek() == Tok::Gt {
+                // A closed Record's sole generic argument is a *type-level row*,
+                // not a list of homogeneous value parameters. Serialize labels
+                // as UTF-8 hex in the compiler-private type identity so names
+                // containing punctuation, commas or angle brackets stay safe.
+                let mut closed_row = None;
+                if generic && builtin == "Record" && self.eat(&Tok::LBrace) {
+                    let mut fields: Vec<(String, String)> = Vec::new();
+                    if !self.eat(&Tok::RBrace) {
+                        loop {
+                            if fields.len() >= MAX_PARAMS {
+                                return Err(Diagnostic::new(self.pos(), "E_SOURCE_LIMIT",
+                                    "closed Record type exceeds the field limit"));
+                            }
+                            let at = self.pos();
+                            let label = match self.peek().clone() {
+                                Tok::Ident(name) | Tok::Str(name) => name,
+                                _ => return Err(Diagnostic::new(at, "E_TYPE",
+                                    "closed Record type needs a static field label; open rows are not yet supported")),
+                            };
+                            self.advance();
+                            self.expect(Tok::Colon, "':' after Record type field")?;
+                            let field_type = self.parse_type()?;
+                            let type_spelling = match field_type {
+                                Type::Named(i) | Type::NamedRef(i) | Type::Callable(i) =>
+                                    self.type_names[i as usize].0.clone(),
+                                other => other.name().to_string(),
+                            };
+                            if fields.iter().any(|(name, _)| *name == label) {
+                                return Err(Diagnostic::new(at, "E_DUPLICATE",
+                                    "duplicate closed Record type field"));
+                            }
+                            fields.push((label, type_spelling));
+                            if self.eat(&Tok::Comma) {
+                                if self.eat(&Tok::RBrace) { break; }
+                            } else {
+                                self.expect(Tok::RBrace, "'}' after Record type fields")?;
+                                break;
+                            }
+                        }
+                    }
+                    self.expect(Tok::Gt, "'>' after closed Record type")?;
+                    fields.sort_by(|a, b| a.0.cmp(&b.0));
+                    let row = fields.into_iter().map(|(label, ty)| {
+                        let mut hex = String::with_capacity(label.len() * 2);
+                        for byte in label.as_bytes() {
+                            write!(&mut hex, "{byte:02x}")
+                                .expect("writing to a String cannot fail");
+                        }
+                        format!("{hex}:{ty}")
+                    }).collect::<Vec<_>>().join(",");
+                    closed_row = Some(format!("{{{row}}}"));
+                } else if generic {
+                    if *self.peek() == closing {
                         return Err(Diagnostic::new(self.pos(), "E_TYPE_ARITY",
                             format!("{builtin} does not accept an empty generic argument list")));
                     }
@@ -459,23 +527,26 @@ impl Parser {
                         args.push(spelling);
                         if !self.eat(&Tok::Comma) { break; }
                     }
-                    self.expect(Tok::Gt, "'>' to close collection type arguments")?;
+                    self.expect(closing.clone(), "closing delimiter for collection type arguments")?;
                 }
                 let correct_arity = match builtin {
-                    "Record" => !generic,
+                    "Record" => !generic || closed_row.is_some(),
                     "Array" | "List" => !generic || args.len() == 1,
                     "Map" => !generic || args.len() == 2,
                     "Tuple" => !generic || !args.is_empty(),
+                    "Pair" | "Entry" => generic && args.len() == 2,
+                    "Symbol" => !generic,
                     _ => unreachable!(),
                 };
                 if !correct_arity {
                     return Err(Diagnostic::new(pos, "E_TYPE_ARITY",
                         format!("incorrect number of generic type arguments for {builtin}")));
                 }
-                // Inaccessible sentinel spelling: parser recognizes syntax but
-                // guest collection allocation/layout is deliberately not lowered.
-                // Its resolution in check.rs always fails closed.
-                let spelling = if generic {
+                // Internal type identity only. It never authorizes a host object
+                // or bypasses checked guest allocation and ownership.
+                let spelling = if let Some(row) = closed_row {
+                    format!("@builtin/Record<{row}>")
+                } else if generic {
                     format!("@builtin/{builtin}<{}>", args.join(","))
                 } else {
                     format!("@builtin/{builtin}")
@@ -591,8 +662,31 @@ impl Parser {
             // A class or enum name; the checker resolves it.
             n => Type::Named(self.type_name(n.to_string(), pos)),
         };
+        // T? is shorthand for Option<T>. Only Option<int> currently
+        // has a concrete scalar ADT guest ABI; Option<string>/Option<bool>
+        // remain static types and fail closed at executable guest lowering.
+        let ty = if self.eat(&Tok::Question) {
+            match ty {
+                Type::Int => Type::OptionInt,
+                Type::Void => return Err(Diagnostic::new(pos, "E_TYPE",
+                    "void? is not a valid value type")),
+                other => {
+                    let element = match other {
+                        Type::Named(i) | Type::NamedRef(i) | Type::Callable(i) =>
+                            self.type_names[i as usize].0.clone(),
+                        _ => other.name().to_string(),
+                    };
+                    let spelling = format!("@builtin/Option<{element}>");
+                    let index = match self.type_names.iter().position(|(name,_)| name == &spelling) {
+                        Some(i) => i as u32,
+                        None => self.type_name(spelling, pos),
+                    };
+                    Type::Named(index)
+                }
+            }
+        } else { ty };
         if matches!(self.peek(), Tok::Lt | Tok::LBracket | Tok::Question | Tok::Pipe) {
-            return Err(unsupported(self.pos(), "generic, optional, union and sequence types"));
+            return Err(unsupported(self.pos(), "generic and union types"));
         }
         self.leave();
         Ok(ty)
@@ -684,6 +778,12 @@ impl Parser {
                     return Err(unsupported(self.pos(), &what));
                 }
                 _ => prog.funcs.push(self.parse_func()?),
+            }
+        }
+        for (name, pos) in &self.factory_shadowing {
+            if self.factories_seen.iter().any(|factory| factory == name) {
+                return Err(Diagnostic::new(*pos, "E_RESERVED",
+                    format!("builtin factory '{name}.of' cannot be shadowed by a user declaration")));
             }
         }
         prog.type_names = std::mem::take(&mut self.type_names);
@@ -2075,7 +2175,7 @@ impl Parser {
             && (matches!(self.peek_at(1), Tok::Ident(_))
                 || ((matches!(self.word_at(0), Some("Option" | "Result" | "ActorRef"))
                     || self.word_at(0).is_some_and(|w| collection_type_name(w).is_some()))
-                    && *self.peek_at(1) == Tok::Lt))
+                    && matches!(self.peek_at(1), Tok::Lt | Tok::LBracket)))
         {
             // Recognize generic type-first bindings without treating
             // 'Option' as a variable name and '<' as a comparison.
@@ -2101,7 +2201,24 @@ impl Parser {
             ));
         }
         self.advance();
-        let init = self.parse_expr()?;
+        let mut init = self.parse_expr()?;
+        // An explicitly typed Pair/Entry binding retains its verified
+        // Pair.of/Entry.of guest constructor. Bare k => v, by contrast,
+        // remains a nominal Entry expression until separately lowered.
+        let product = ty.and_then(|type_| match type_ {
+            Type::Named(i) => self.type_names.get(i as usize).map(|(name,_)| name.as_str()),
+            _ => None,
+        }).and_then(|name| {
+            if name.starts_with("@builtin/Pair<") { Some("Pair") }
+            else if name.starts_with("@builtin/Entry<") { Some("Entry") }
+            else { None }
+        });
+        if let Some(product) = product {
+            if let ExprKind::Entry(key,value) = init.kind {
+                init = Expr {pos: init.pos,
+                    kind: ExprKind::Call(format!("@builtin/{product}.of"), vec![*key,*value])};
+            }
+        }
         Ok(Stmt::Bind { kind, name, ty, init, pos })
     }
 
@@ -2580,10 +2697,33 @@ impl Parser {
         self.enter()?;
         let saved = self.cond;
         self.cond = 0;
-        let r = self.parse_ternary();
+        let result = (|| {
+            let left = self.parse_ternary()?;
+            if *self.peek() == Tok::ColonColon {
+                return Err(Diagnostic::new(self.pos(), "E_SYNTAX",
+                    "'::' is a callable-header separator, not a RecordEntry operator"));
+            }
+            if !self.eat(&Tok::FatArrow) {
+                return Ok(left);
+            }
+            // Outside brace-map key position, => constructs a nominal Entry.
+            // Bracket literals ALWAYS retain Array/List meaning, including
+            // the case where the array/list is the Map/Entry key.
+            // The checked Hash/Eq gate rejects unsupported key collections.
+            let key = left;
+            self.grow(1)?;
+            let val = self.parse_ternary()?;
+            self.height -= 1;
+            if *self.peek() == Tok::FatArrow {
+                return Err(Diagnostic::new(self.pos(), "E_LITERAL_KIND",
+                    "Entry arrows are non-associative; group nested Entries explicitly"));
+            }
+            let pos = key.pos;
+            Ok(Expr { kind: ExprKind::Entry(Box::new(key), Box::new(val)), pos })
+        })();
         self.cond = saved;
         self.leave();
-        r
+        result
     }
 
     fn parse_ternary(&mut self) -> R<Expr> {
@@ -2876,6 +3016,140 @@ impl Parser {
         Ok(args)
     }
 
+
+    /// Canonical Record.of fields are static labels, not dynamic arguments.
+    /// Checked Record allocation and shape validation remain in later passes.
+    fn parse_record_of_args(&mut self) -> R<Vec<(String, Expr)>> {
+        self.expect(Tok::LParen, "'(' after Record.of")?;
+        let mut fields = Vec::new();
+        if self.eat(&Tok::RParen) { return Ok(fields); }
+        loop {
+            if fields.len() >= MAX_PARAMS {
+                return Err(Diagnostic::new(self.pos(), "E_SOURCE_LIMIT",
+                    "too many Record.of fields"));
+            }
+            let at = self.pos();
+            let name = match (self.peek().clone(), self.peek_at(1)) {
+                (Tok::Ident(s), Tok::Colon | Tok::Assign) => s,
+                (Tok::Str(s), Tok::Colon) => s,
+                _ => return Err(Diagnostic::new(at, "E_UNSUPPORTED",
+                    "Record.of requires static field=value or quoted field: value; dynamic keys/spreads forbidden")),
+            };
+            self.advance(); // name
+            self.advance(); // ':' or '='
+            if fields.iter().any(|(prior, _): &(String, Expr)| *prior == name) {
+                return Err(Diagnostic::new(at, "E_DUPLICATE",
+                    format!("duplicate Record.of field '{name}'")));
+            }
+            let value = self.parse_expr()?;
+            fields.push((name, value));
+            if self.eat(&Tok::Comma) {
+                if self.eat(&Tok::RParen) { break; }
+            } else {
+                self.expect(Tok::RParen, "')' after Record.of fields")?;
+                break;
+            }
+        }
+        Ok(fields)
+    }
+
+    /// Map.of supports either Entry-arrow or alternating key/value arguments.
+    /// General-purpose runtime Map allocation and hashing are still restricted.
+    fn parse_map_of_args(&mut self) -> R<Vec<(Expr, Expr)>> {
+        self.expect(Tok::LParen, "'(' after Map.of")?;
+        let mut entries: Vec<(Expr, Expr)> = Vec::new();
+        if self.eat(&Tok::RParen) { return Ok(entries); }
+        let mut arrow_form: Option<bool> = None;
+        loop {
+            if entries.len() >= MAX_PARAMS / 2 {
+                return Err(Diagnostic::new(self.pos(), "E_SOURCE_LIMIT",
+                    "too many Map.of pairs"));
+            }
+            // parse_expr owns => as an Entry expression. Map.of's two
+            // source spellings must still construct the SAME ordered pairs.
+            let first = self.parse_expr()?;
+            let (key, value, arrow) = match first {
+                Expr {kind: ExprKind::Entry(key,value), ..} => (*key,*value,true),
+                key => {
+                    if !self.eat(&Tok::Comma) {
+                        return Err(Diagnostic::new(self.pos(), "E_FACTORY_ARITY",
+                            "Map.of positional arguments require alternating key/value pairs"));
+                    }
+                    let value = self.parse_expr()?;
+                    (key,value,false)
+                }
+            };
+            if arrow_form.is_some_and(|prior| prior != arrow) {
+                return Err(Diagnostic::new(key.pos, "E_FACTORY_ARITY",
+                    "Map.of cannot mix Entry-arrow and alternating key/value pairs"));
+            }
+            arrow_form = Some(arrow);
+            if let Some(key_id) = constant_map_key(&key) {
+                if entries.iter().any(|(prev, _)| constant_map_key(prev).as_deref()
+                    == Some(key_id.as_str())) {
+                    return Err(Diagnostic::new(key.pos, "E_DUPLICATE",
+                        "duplicate constant Map.of key"));
+                }
+            }
+            entries.push((key, value));
+            if self.eat(&Tok::Comma) {
+                if self.eat(&Tok::RParen) { break; }
+            } else {
+                self.expect(Tok::RParen, "')' after Map.of pairs")?;
+                break;
+            }
+        }
+        Ok(entries)
+    }
+
+    /// Map.of_entries<K,V>(k => v, ...) only accepts Entry syntax, never
+    /// alternating flat Map.of(k,v,...) or an implicit Pair. The explicit
+    /// scalar K/V witness is retained in the compiler-owned call identity.
+    /// No runtime Entry object is fabricated merely for this constructor.
+    fn parse_map_of_entries_args(&mut self) -> R<Vec<(Expr, Expr)>> {
+        self.expect(Tok::LParen, "'(' after Map.of_entries<K,V>")?;
+        let mut pairs = Vec::new();
+        if self.eat(&Tok::RParen) { return Ok(pairs); }
+        loop {
+            if pairs.len() >= MAX_PARAMS / 2 {
+                return Err(Diagnostic::new(self.pos(), "E_SOURCE_LIMIT",
+                    "Map.of_entries entry count exceeds source budget"));
+            }
+            // The general expression parser now constructs ExprKind::Entry
+            // for k => v. Recognize it without consuming '=>' a second time.
+            let source = self.parse_expr()?;
+            let (key, value) = match source {
+                Expr {kind: ExprKind::Entry(key,value), ..} => (*key,*value),
+                Expr {kind: ExprKind::Call(factory, args), pos: _}
+                    if factory == "@builtin/Entry.of" && args.len() == 2 => {
+                        let mut args = args.into_iter();
+                        (args.next().expect("checked Entry arity"), args.next().expect("checked Entry arity"))
+                    }
+                Expr {kind: ExprKind::Call(factory, _), pos} if factory == "@builtin/Pair.of" => {
+                    return Err(Diagnostic::new(pos, "E_TYPE",
+                        "Map.of_entries accepts Entry<K,V>, not Pair<K,V>"));
+                }
+                other => return Err(Diagnostic::new(other.pos, "E_FACTORY_ARITY",
+                    "Map.of_entries expects key => value or Entry.of(key,value)")),
+            };
+            if let Some(key_id) = constant_map_key(&key) {
+                if pairs.iter().any(|(earlier, _)| constant_map_key(earlier).as_deref() ==
+                    Some(key_id.as_str())) {
+                    return Err(Diagnostic::new(key.pos, "E_DUPLICATE",
+                        "duplicate Map.of_entries constant key"));
+                }
+            }
+            pairs.push((key,value));
+            if self.eat(&Tok::Comma) {
+                if self.eat(&Tok::RParen) { break; }
+            } else {
+                self.expect(Tok::RParen, "')' after Map.of_entries elements")?;
+                break;
+            }
+        }
+        Ok(pairs)
+    }
+
     fn parse_postfix(&mut self) -> R<Expr> {
         let mut chain = 0u32;
         let r = self.parse_postfix_chain(&mut chain);
@@ -2948,18 +3222,90 @@ impl Parser {
                     }
                     self.advance();
                     let member = match self.peek().clone() {
-                        Tok::Ident(m) if !is_reserved(&m) => m,
+                        Tok::Ident(m) if !is_reserved(&m) ||
+                            (m == "of" && *self.peek_at(1) == Tok::LParen &&
+                                matches!(&e.kind, ExprKind::Var(base) if
+                                    matches!(base.as_str(), "Record" | "Map" | "Tuple" | "Array" | "List" | "Pair" | "Entry"))) => m,
                         _ => return Err(self.expected("a member name after '.'")),
                     };
                     self.advance();
                     self.grow(1)?;
                     *chain += 1;
-                    if *self.peek() == Tok::LParen {
-                        let args = self.parse_args()?;
+                    if member == "of_entries"
+                        && matches!(&e.kind, ExprKind::Var(base) if base == "Map")
+                    {
+                        // Unlike Map.of, this factory REQUIRES an explicit
+                        // typed Entry<K,V> witness at the call site.
+                        self.expect(Tok::Lt, "'<' after Map.of_entries")?;
+                        let key_pos = self.pos();
+                        let key_type = self.parse_type()?;
+                        self.expect(Tok::Comma, "',' between Map.of_entries key and value types")?;
+                        let value_pos = self.pos();
+                        let value_type = self.parse_type()?;
+                        self.expect(Tok::Gt, "'>' after Map.of_entries types")?;
+                        let key = match key_type {
+                            Type::Int => "int",
+                            Type::Bool => "bool",
+                            Type::Str => "string",
+                            _ => return Err(Diagnostic::new(key_pos, "E_MAP_KEY",
+                                "Map.of_entries keys require int, bool or string type")),
+                        };
+                        let value = match value_type {
+                            Type::Int => "int",
+                            Type::Bool => "bool",
+                            Type::Str => "string",
+                            Type::Float => "float",
+                            _ => return Err(Diagnostic::new(value_pos, "E_UNSUPPORTED_TYPE",
+                                "bounded Map.of_entries values require scalar int, bool, string or float type")),
+                        };
+                        let entries = self.parse_map_of_entries_args()?;
+                        let mut args = Vec::with_capacity(entries.len().saturating_mul(2));
+                        for (k,v) in entries { args.push(k); args.push(v); }
+                        if !self.factories_seen.contains(&"Map") {
+                            self.factories_seen.push("Map");
+                        }
                         e = Expr {
-                            kind: ExprKind::MethodCall(Box::new(e), member, args),
+                            kind: ExprKind::Call(format!("@builtin/Map.of_entries<{key},{value}>"), args),
                             pos: dot,
                         };
+                    } else if *self.peek() == Tok::LParen {
+                        let builtin = match &e.kind {
+                            ExprKind::Var(base) if member == "of"
+                                && matches!(base.as_str(), "Record" | "Tuple" | "Map" | "Array" | "List" | "Pair" | "Entry") =>
+                                Some(base.clone()),
+                            _ => None,
+                        };
+                        if let Some(name) = builtin {
+                            let kind = match name.as_str() {
+                                "Record" => ExprKind::Record(self.parse_record_of_args()?),
+                                "Map" => ExprKind::Map(self.parse_map_of_args()?),
+                                "Tuple" => ExprKind::Tuple(self.parse_args()?),
+                                "Array" => ExprKind::Call("@builtin/Array.of".into(), self.parse_args()?),
+                                "List" => ExprKind::Call("@builtin/List.of".into(), self.parse_args()?),
+                                "Pair" | "Entry" => ExprKind::Call(format!("@builtin/{name}.of"), self.parse_args()?),
+                                _ => unreachable!(),
+                            };
+                            let symbol = match name.as_str() {
+                                "Record" => "Record",
+                                "Map" => "Map",
+                                "Tuple" => "Tuple",
+                                "Array" => "Array",
+                                "List" => "List",
+                                "Pair" => "Pair",
+                                "Entry" => "Entry",
+                                _ => unreachable!(),
+                            };
+                            if !self.factories_seen.contains(&symbol) {
+                                self.factories_seen.push(symbol);
+                            }
+                            e = Expr {kind, pos: dot};
+                        } else {
+                            let args = self.parse_args()?;
+                            e = Expr {
+                                kind: ExprKind::MethodCall(Box::new(e), member, args),
+                                pos: dot,
+                            };
+                        }
                     } else {
                         e = Expr {
                             kind: ExprKind::Member(Box::new(e), member),
@@ -3138,7 +3484,9 @@ impl Parser {
         Ok(ExprKind::Array(items))
     }
 
-    /// A brace literal is either a record (colon fields) or a map (fat arrows).
+    /// Identifier-colon entries construct Records. Quoted-string-colon and
+    /// expression-fat-arrow entries construct Maps. Quote delimiters do not
+    /// erase the Map/Record distinction, even for identifier-like strings.
     /// Empty braces remain unresolved until contextual typing. Never treat
     /// expression braces as statement blocks or silently coerce mixed entries.
     fn parse_brace_literal(&mut self) -> R<ExprKind> {
@@ -3154,17 +3502,18 @@ impl Parser {
                 return Err(Diagnostic::new(self.pos(), "E_SOURCE_LIMIT",
                     "brace literal exceeds 1024 entries"));
             }
-            let named_field = matches!(self.peek(), Tok::Ident(_) | Tok::Str(_))
+            let identifier_field = matches!(self.peek(), Tok::Ident(name) if !is_reserved(name))
                 && *self.peek_at(1) == Tok::Colon;
-            if named_field {
+            let quoted_map_key = matches!(self.peek(), Tok::Str(_))
+                && *self.peek_at(1) == Tok::Colon;
+            if identifier_field {
                 if record_mode == Some(false) {
                     return Err(Diagnostic::new(self.pos(), "E_LITERAL_KIND",
-                        "cannot mix record ':' entries and map '=>' entries"));
+                        "cannot mix identifier Record fields with quoted or expression Map entries"));
                 }
                 record_mode = Some(true);
                 let (name, at) = match self.advance() {
-                    Token { tok: Tok::Ident(name), pos } |
-                    Token { tok: Tok::Str(name), pos } => (name, pos),
+                    Token { tok: Tok::Ident(name), pos } => (name, pos),
                     _ => unreachable!(),
                 };
                 self.expect(Tok::Colon, "':' after record field")?;
@@ -3177,14 +3526,27 @@ impl Parser {
             } else {
                 if record_mode == Some(true) {
                     return Err(Diagnostic::new(self.pos(), "E_LITERAL_KIND",
-                        "cannot mix record ':' entries and map '=>' entries"));
+                        "cannot mix identifier Record fields with quoted or expression Map entries"));
                 }
                 record_mode = Some(false);
-                let key = self.parse_expr()?;
-                if !self.eat(&Tok::FatArrow) {
-                    return Err(Diagnostic::new(self.pos(), "E_LITERAL_KIND",
-                        "expected ':' for a record field or '=>' for a map entry"));
-                }
+                let key = if quoted_map_key {
+                    // Preserve decoded UTF-8 as a Map key expression, never
+                    // as a structurally named Record field.
+                    let key_pos = self.pos();
+                    let decoded = match self.advance().tok {
+                        Tok::Str(decoded) => decoded,
+                        _ => unreachable!(),
+                    };
+                    self.expect(Tok::Colon, "':' after quoted Map key")?;
+                    Expr { kind: ExprKind::Str(decoded), pos: key_pos }
+                } else {
+                    let key = self.parse_ternary()?;
+                    if !self.eat(&Tok::FatArrow) {
+                        return Err(Diagnostic::new(self.pos(), "E_LITERAL_KIND",
+                            "expected '=>' for expression Map key"));
+                    }
+                    key
+                };
                 let value = self.parse_expr()?;
                 // Constant duplicate keys are definite mistakes. Dynamically
                 // computed keys need checked equality/hash rules at runtime.
@@ -3230,12 +3592,49 @@ impl Parser {
                 self.advance();
                 ExprKind::Str(s)
             }
+            Tok::Symbol(name) => {
+                self.advance();
+                ExprKind::Symbol(name)
+            }
             Tok::Float(bits) => {
                 self.advance();
                 ExprKind::Float(bits)
             }
             Tok::LParen => {
                 self.advance();
+                // Parenthesized named fields form a closed Record, distinct
+                // from positional tuples and grouping. '=' is field syntax
+                // here, never an assignment expression.
+                if matches!(self.peek(), Tok::Ident(_) | Tok::Str(_))
+                    && *self.peek_at(1) == Tok::Assign
+                {
+                    let mut fields: Vec<(String, Expr)> = Vec::new();
+                    loop {
+                        if fields.len() >= 1024 {
+                            return Err(Diagnostic::new(self.pos(), "E_SOURCE_LIMIT",
+                                "named Record tuple exceeds 1024 fields"));
+                        }
+                        let at = self.pos();
+                        let label = match self.advance().tok {
+                            Tok::Ident(label) | Tok::Str(label) => label,
+                            _ => return Err(self.expected("a static Record field label")),
+                        };
+                        self.expect(Tok::Assign, "'=' after named Record tuple field")?;
+                        if fields.iter().any(|(known,_)| *known == label) {
+                            return Err(Diagnostic::new(at, "E_DUPLICATE",
+                                "duplicate named Record tuple field"));
+                        }
+                        let value = self.parse_expr()?;
+                        fields.push((label, value));
+                        if self.eat(&Tok::Comma) {
+                            if self.eat(&Tok::RParen) { break; }
+                        } else {
+                            self.expect(Tok::RParen, "')' after named Record tuple")?;
+                            break;
+                        }
+                    }
+                    return Ok(Expr {kind: ExprKind::Record(fields), pos});
+                }
                 if self.eat(&Tok::RParen) {
                     return Ok(Expr { kind: ExprKind::Tuple(Vec::new()), pos });
                 }
@@ -3370,6 +3769,7 @@ fn describe(t: &Tok) -> String {
         Tok::Ident(s) => format!("'{s}'"),
         Tok::Int(_) => "an integer".into(),
         Tok::Str(_) => "a string".into(),
+        Tok::Symbol(_) => "a Symbol literal".into(),
         Tok::Eof => "end of input".into(),
         other => {
             let s = match other {

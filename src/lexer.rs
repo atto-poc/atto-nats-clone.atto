@@ -2,9 +2,10 @@
 //!
 //! Follows spec chapter 16 lexical rules: case-sensitive identifiers that start
 //! with a letter or `_`, `//` line comments, nesting `/* */` block comments,
-//! decimal integers with `_` separators, `"..."`/`'...'` strings.
-//! Floats, imaginary literals, templates and Symbols are recognised so that
-//! they can be rejected with a precise diagnostic instead of a generic error.
+//! decimal integers with `_` separators, `"..."`/`'...'` strings,
+//! and literal backtick-delimited strings (no template interpolation).
+//! Symbol literals are lexed as distinct typed nodes. Floats and imaginary
+//! unsupported profiles retain precise diagnostics rather than fallback text.
 
 use crate::diag::{Diagnostic, Pos};
 
@@ -17,6 +18,8 @@ pub enum Tok {
     /// Float literal, stored as `f64::to_bits` so `Tok` stays `Eq`.
     Float(u64),
     Str(String),
+    /// Atto Symbol literal, never a quoted string or executable capability.
+    Symbol(String),
     LParen,
     RParen,
     LBrace,
@@ -120,6 +123,26 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
         }
         if out.len() >= MAX_TOKENS {
             return Err(Diagnostic::new(pos, "E_SOURCE_LIMIT", "too many tokens"));
+        }
+        if c == '#' {
+            // #identifier denotes a Symbol identity in this source module.
+            // No implicit conversion to a string/permission/capability exists.
+            bump!();
+            if i >= chars.len() || !(chars[i].is_alphabetic() || chars[i] == '_') {
+                return Err(Diagnostic::new(pos, "E_SYMBOL",
+                    "symbol literals require an identifier immediately after '#'"));
+            }
+            let mut name = String::new();
+            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                name.push(chars[i]);
+                if name.len() > MAX_STRING_BYTES {
+                    return Err(Diagnostic::new(pos, "E_SOURCE_LIMIT",
+                        "Symbol name exceeds 4096 decoded UTF-8 bytes"));
+                }
+                bump!();
+            }
+            out.push(Token { tok: Tok::Symbol(name), pos });
+            continue;
         }
         if c.is_alphabetic() || c == '_' {
             let mut s = String::new();
@@ -229,6 +252,10 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
                 if i >= chars.len() || chars[i] == '\n' {
                     return Err(Diagnostic::new(pos, "E_STRING", "unterminated string literal"));
                 }
+                if chars[i] == '\0' {
+                    return Err(Diagnostic::new(Pos { line, col }, "E_NUL",
+                        "NUL characters are not allowed inside string literals"));
+                }
                 let ch = chars[i];
                 if ch == quote {
                     bump!();
@@ -266,13 +293,6 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
                         }
                         other => s.push(other), // spec 16: unknown escape keeps the character
                     }
-                    // The decoded string budget is measured in UTF-8 bytes.
-                    // Escapes (including repeated \\u{...}) must not bypass it:
-                    // the prior check covered only ordinary literal characters.
-                    if s.len() > MAX_STRING_BYTES {
-                        return Err(Diagnostic::new(pos, "E_SOURCE_LIMIT",
-                            "string literal is too long"));
-                    }
                     bump!();
                     continue;
                 }
@@ -280,6 +300,40 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
                 bump!();
                 if s.len() > MAX_STRING_BYTES {
                     return Err(Diagnostic::new(pos, "E_SOURCE_LIMIT", "string literal is too long"));
+                }
+            }
+            out.push(Token { tok: Tok::Str(s), pos });
+            continue;
+        }
+        if c == '\x60' {
+            // Literal, not a template: only backslash-backtick escapes the
+            // delimiter; all other backslashes and dollar-brace text remain.
+            bump!();
+            let mut s = String::new();
+            loop {
+                if i >= chars.len() || matches!(chars[i], '\n' | '\r') {
+                    return Err(Diagnostic::new(pos, "E_STRING",
+                        "unterminated backtick string literal"));
+                }
+                if chars[i] == '\0' {
+                    return Err(Diagnostic::new(Pos { line, col }, "E_NUL",
+                        "NUL characters are not allowed inside string literals"));
+                }
+                if chars[i] == '\x60' {
+                    bump!();
+                    break;
+                }
+                if chars[i] == '\\' && chars.get(i + 1) == Some(&'\x60') {
+                    bump!();
+                    s.push('\x60');
+                    bump!();
+                } else {
+                    s.push(chars[i]);
+                    bump!();
+                }
+                if s.len() > MAX_STRING_BYTES {
+                    return Err(Diagnostic::new(pos, "E_SOURCE_LIMIT",
+                        "string literal is too long"));
                 }
             }
             out.push(Token { tok: Tok::Str(s), pos });
@@ -327,20 +381,6 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
             ('|', _) => (Tok::Pipe, 1),
             ('&', _) => (Tok::Amp, 1),
             ('@', _) => (Tok::At, 1),
-            ('`', _) => {
-                return Err(Diagnostic::new(
-                    pos,
-                    "E_UNSUPPORTED",
-                    "template strings are not supported by the browser compiler yet",
-                ))
-            }
-            ('#', _) => {
-                return Err(Diagnostic::new(
-                    pos,
-                    "E_UNSUPPORTED",
-                    "Symbols are not supported by the browser compiler yet",
-                ))
-            }
             _ => return Err(Diagnostic::new(pos, "E_TOKEN", "unexpected character")),
         };
         for _ in 0..len {
