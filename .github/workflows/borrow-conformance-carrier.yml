@@ -1,0 +1,45 @@
+name: Borrow conformance exact-tree private carrier
+on:
+  push:
+    branches:
+      - ci/borrow-conformance-v1-20261121
+permissions:
+  contents: read
+jobs:
+  rust-and-differential:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify immutable exact source Git tree
+        shell: bash
+        env:
+          EXPECTED: 2352bc10957d7bc76ff4694771973c30e7f1876a
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:source)" = "$EXPECTED"
+          test -z "$(git status --porcelain)"
+          echo "SOURCE_TREE_SHA=$EXPECTED"
+          echo "GUEST_COMPILER_CONFORMANCE=NOT_VERIFIED"
+      - name: Check Python conformance protocol (host-only)
+        run: python3 -m unittest discover -s source/conformance/borrow-v1 -p 'test_*.py' -v
+      - name: Install pinned Rust 1.99.1
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: "1.99.1"
+          components: clippy,rustfmt
+      - name: Rustfmt
+        working-directory: source
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        working-directory: source
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Debug Rust tests
+        working-directory: source
+        run: cargo test --all-targets --locked
+      - name: Release Rust tests
+        working-directory: source
+        run: cargo test --all-targets --locked --release
