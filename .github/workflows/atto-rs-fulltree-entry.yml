@@ -1,0 +1,99 @@
+name: Atto Rust full-tree Map Entry integration admission
+on:
+  push:
+    branches: [ci/atto-rs-fulltree-entry-20261121]
+permissions:
+  contents: read
+jobs:
+  browser-compiler-and-guests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Attest entire source Git tree without carrier-only workflow
+        shell: bash
+        env:
+          EXPECTED_TREE: 3f7ec1147b3018acadc4aa3dcfebc17a9514756a
+        run: |
+          set -euo pipefail
+          git fsck --full --strict
+          export GIT_INDEX_FILE="$(mktemp -d)/index"
+          git read-tree HEAD
+          git update-index --force-remove .github/workflows/atto-rs-fulltree-entry.yml
+          observed="$(git write-tree)"
+          echo "Full source tree: $observed"
+          test "$observed" = "$EXPECTED_TREE"
+          test "$(git ls-tree -r HEAD | grep -c ' blob ')" -eq 735
+      - name: Rust 1.85.1 plus browser compiler target
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --component clippy --component rustfmt --target wasm32-unknown-unknown
+          rustup default 1.85.1
+          rustc --version
+      - name: Full repository browser-compiler Rust test corpus
+        run: cargo test --locked --all-targets
+      - name: Release native compiler
+        run: cargo build --locked --release --bin attoc
+      - name: Browser Wasm compiler
+        run: cargo rustc --locked --release --lib --target wasm32-unknown-unknown --crate-type cdylib -- -C link-arg=--max-memory=67108864
+      - name: Real bounded Map Entry Struct guests and native-browser parity
+        env:
+          ATTOC: target/release/attoc
+          ATTO_WASM: target/wasm32-unknown-unknown/release/atto_compiler.wasm
+        run: node tests/closed_record_guest.mjs
+      - name: Full compiler conformance fixtures and byte parity
+        env:
+          ATTOC: target/release/attoc
+        run: node tests/conformance.mjs
+      - name: Actor adversarial trace refinement
+        run: node --test tests/actor-trace-refinement.test.mjs
+      - name: Real Chromium browser and worker E2E
+        run: |
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium)"
+          node tests/browser-e2e.mjs
+  strict-lints-and-format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pinned toolchain
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --component clippy --component rustfmt --target wasm32-unknown-unknown
+          rustup default 1.85.1
+      - name: Full-source strict Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Full-source Rustfmt gate
+        if: always()
+        run: cargo fmt --all -- --check
+  native-cranelift:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install native Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --component rustfmt
+          rustup default stable
+      - name: Native compiler full Rust test corpus
+        run: cargo test --locked --all-targets
+      - name: Native strict Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Native compiler executable fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --locked --bin oresc -- tests/fixtures/forward.ores target/forward.o
+          cc target/forward.o -o target/forward
+          set +e
+          target/forward
+          actual=$?
+          set -e
+          test "$actual" -eq 42
+      - name: Native Rustfmt gate
+        if: always()
+        run: cargo fmt --all -- --check
