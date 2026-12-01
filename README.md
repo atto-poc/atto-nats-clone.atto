@@ -95,3 +95,26 @@ Use typed operations, explicit state ownership, bounded queues and replaceable I
 
 Layout: `src/` domain/adapters, `tests/` fixtures, `formal/` models, `bench/` workloads, `docs/` evidence. See [spec](https://github.com/atto-lang/atto-spec) and [POC conformance](https://github.com/atto-poc/atto-poc-conformance).
 <!-- /atto-poc-roadmap-v1 -->
+
+<!-- atto-poc-implementation-v2 -->
+## Detailed implementation design (proposed)
+
+**Components:** Subject trie, subscription registry, connection actor, bounded output buffer. Use explicit owners and bounded typed messages.
+
+### Algorithm and implementation order
+Implement exact subjects then wildcard subscriptions and request/reply inboxes. Use state { } and critical self.handle_state loans, no suspension inside critical methods; reserve/await/commit with epoch validation. Loopback default until authentication, TLS and tenant limits are verified. Core best-effort and durable streams are separate modes.
+
+### Executable acceptance workload
+Run pinned client pub/sub with three subscribers; test wildcard matching, disconnect slow consumer and check healthy consumers remain responsive.
+
+### Formal obligations
+Match oracle equivalence, per-publisher order and bounded queues; model reserve/commit epoch fencing. Record model scope, assumptions and counterexamples; model-only evidence is not guest evidence.
+
+### Performance experiment
+Fanout throughput, p99 delivery, queue memory. Pin workload and source/compiler SHAs; record actual runner, allocation and peak memory.
+
+### Delivery gates
+1. Deterministic Atto fixture and independent oracle with negative cases.
+2. Real guest integration, bounded-resource and interruption tests.
+3. Formal checks and applicable backend parity; AOT and zero-guest-GC require measured evidence. Zero-step CI is NOT_EXECUTED.
+<!-- /atto-poc-implementation-v2 -->
