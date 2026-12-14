@@ -440,6 +440,51 @@ mod tests {
         assert_eq!(partition_for(b"k", 0), Err(Error::InvalidPartitionCount));
     }
 
+    // Exercise the real framing/recovery oracle at every possible torn-tail
+    // boundary. The expected prefix is computed from independently recorded
+    // record-end positions, not by interpreting bytes with the parser.
+    #[test]
+    fn bounded_wal_prefix_and_corruption_refinement() {
+        let payloads = [vec![], vec![0], vec![0, 255, 13, 10], vec![7; 31]];
+        let mut histories=0usize;
+        let mut cuts=0usize;
+        let mut corruptions=0usize;
+        for h in 0..4usize.pow(4) {
+            let mut choice=h;
+            let mut log=Vec::new();
+            let mut records=Vec::new();
+            let mut ends=Vec::new();
+            for _ in 0..4 {
+                let p=payloads[choice%4].clone(); choice/=4;
+                log.extend(encode_wal_record(&p).unwrap());
+                records.push(p);ends.push(log.len());
+            }
+            for cut in 0..=log.len() {
+                let complete=ends.iter().take_while(|&&end|end<=cut).count();
+                let expected_end=if complete==0 {0}else{ends[complete-1]};
+                assert_eq!(recover_wal(&log[..cut]).unwrap(),
+                           (records[..complete].to_vec(),expected_end),"history {h}, cut {cut}");
+                cuts+=1;
+            }
+            // Corrupt each checksum byte and each payload byte while retaining
+            // framing. Every complete CRC mismatch must be fatal, even at EOF.
+            let mut start=0;
+            for &end in &ends {
+                for at in start+4..end {
+                    let mut changed=log.clone();changed[at]^=1;
+                    assert_eq!(recover_wal(&changed),Err(Error::CorruptWal));
+                    assert_eq!(recover_wal(&changed[..end]),Err(Error::CorruptWal));
+                    corruptions+=2;
+                }
+                start=end;
+            }
+            histories+=1;
+        }
+        assert_eq!(histories,256);
+        assert!(cuts>10000&&corruptions>10000);
+        println!("WAL_PREFIX_REFINEMENT histories={histories} cuts={cuts} corruptions={corruptions}");
+    }
+
     #[test]
     fn wal_replays_records_and_truncates_only_torn_tail() {
         let mut data = encode_wal_record(b"one").unwrap();
