@@ -602,4 +602,57 @@ mod tests {
         assert_eq!(ledger.deliver(),Err(ModelError::Overflow));
     }
 
+    #[test]
+    fn bounded_router_refinement_under_subscription_churn() {
+        // Three subscription IDs: one direct, two in a single queue.
+        // Independent reference: presence bits and an unbounded (within this
+        // exploration) count of successful group dispatches.
+        let specs = [
+            Subscription {id:1,subject:"events.*".into(),queue:None},
+            Subscription {id:2,subject:"events.*".into(),queue:Some("q".into())},
+            Subscription {id:3,subject:"events.created".into(),queue:Some("q".into())},
+        ];
+        let mut transitions=0;
+        let mut routed=0;
+        // 9 operations: subscribe/unsubscribe each ID, publish two subjects,
+        // and a malformed wildcard publication. Exhaust all length-five histories.
+        for history in 0..9usize.pow(5) {
+            let mut router=RouterModel::new(2);
+            let mut present=[false;3];
+            let mut dispatch=0usize;
+            let mut choice=history;
+            for _ in 0..5 {
+                let op=choice%9;choice/=9;
+                if op<3 {
+                    let expect=if present[op] { Err(ModelError::InvalidAck) }
+                        else if present.iter().filter(|&&p|p).count()==2 { Err(ModelError::Saturated) }
+                        else {present[op]=true;Ok(())};
+                    assert_eq!(router.subscribe(specs[op].clone()),expect);
+                }else if op<6 {
+                    let idx=op-3;
+                    let expected=present[idx];present[idx]=false;
+                    if !present[1]&&!present[2]{dispatch=0;}
+                    assert_eq!(router.unsubscribe((idx+1) as u64),expected);
+                }else {
+                    let subject=match op {6=>"events.created",7=>"events.updated",_=>"events.*"};
+                    let mut expected=Vec::new();
+                    if op!=8 {
+                        if present[0]{expected.push(1);}
+                        let eligible:Vec<u64>=[(present[1],2),(present[2]&&op==6,3)]
+                            .into_iter().filter(|(p,_)|*p).map(|(_,id)|id).collect();
+                        if !eligible.is_empty(){expected.push(eligible[dispatch%eligible.len()]);dispatch+=1;routed+=1;}
+                    }
+                    assert_eq!(router.recipients(subject),expected,"history {history}");
+                }
+                assert_eq!(router.subscriptions.len(),present.iter().filter(|&&p|p).count());
+                assert!(router.group_cursors.len()<=1);
+                assert_eq!(router.group_cursors.get("q").copied().unwrap_or(0),dispatch);
+                transitions+=1;
+            }
+        }
+        assert_eq!(transitions,295245);
+        assert!(routed>0);
+        println!("ROUTER_REFINEMENT histories=59049 transitions={transitions} group_dispatches={routed}");
+    }
+
 }
