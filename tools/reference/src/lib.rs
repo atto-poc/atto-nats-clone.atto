@@ -64,7 +64,11 @@ impl Decoder {
         let mut frames = Vec::new();
         loop {
             let Some(line_end) = self.buffer.windows(2).position(|w| w == b"\r\n") else {
-                if self.buffer.len() > MAX_CONTROL_LINE {
+                // A CR immediately after a maximum-length line may be the
+                // first half of the delimiter, not an extra content byte.
+                let pending_cr = self.buffer.len() == MAX_CONTROL_LINE + 1
+                    && self.buffer.last() == Some(&b'\r');
+                if self.buffer.len() > MAX_CONTROL_LINE && !pending_cr {
                     return Err(Error::Limit);
                 }
                 break;
@@ -316,6 +320,31 @@ pub fn recover_wal(bytes: &[u8]) -> Result<(Vec<Vec<u8>>, usize), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maximum_control_line_admission_is_fragmentation_invariant() {
+        let mut line = b"CONNECT {".to_vec();
+        line.resize(MAX_CONTROL_LINE - 1, b' ');
+        line.push(b'}');
+        assert_eq!(line.len(), MAX_CONTROL_LINE);
+        let mut wire = line.clone();
+        wire.extend_from_slice(b"\r\n");
+        for split in 0..=wire.len() {
+            let mut decoder = Decoder::new();
+            let mut result = decoder.push(&wire[..split]).unwrap();
+            result.extend(decoder.push(&wire[split..]).unwrap());
+            assert_eq!(result, vec![Frame::Control(line.clone())], "split {split}");
+            assert_eq!(decoder.buffered_bytes(), 0);
+        }
+        let mut decoder = Decoder::new();
+        assert!(decoder.push(&wire[..MAX_CONTROL_LINE + 1]).unwrap().is_empty());
+        assert_eq!(decoder.push(b"x"), Err(Error::Limit));
+        assert_eq!(decoder.push(b"\n"), Err(Error::Poisoned));
+        let mut oversized = line;
+        oversized.push(b' ');
+        oversized.extend_from_slice(b"\r\n");
+        assert_eq!(Decoder::new().push(&oversized), Err(Error::Limit));
+    }
 
     #[test]
     fn standard_pub_splits_at_every_tcp_byte() {
