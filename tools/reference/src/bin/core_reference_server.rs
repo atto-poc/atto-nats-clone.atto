@@ -162,6 +162,9 @@ impl Broker {
         if !self.clients.contains_key(&client) {
             return Err(invalid("evicted publisher"));
         }
+        if headers.len() > MAX_HEADERS || payload.len() > MAX_PAYLOAD.saturating_sub(headers.len()) {
+            return Err(invalid("publish exceeds advertised total payload budget"));
+        }
         self.publish(subject, reply, headers, payload);
         Ok(())
     }
@@ -316,7 +319,7 @@ fn serve_client(mut socket: TcpStream, broker: Arc<Mutex<Broker>>) -> io::Result
                         headers,
                         payload,
                     } => {
-                        if !connected || headers.len() > MAX_HEADERS || payload.len() > MAX_PAYLOAD
+                        if !connected
                         {
                             return Err(invalid("publish not authorized or oversized"));
                         }
@@ -426,4 +429,24 @@ mod tests {
         broker.publish_from(subscriber, "events.created", None, b"", b"c").unwrap();
         assert_eq!(fast_rx.try_recv().unwrap(), b"MSG events.created 2 1\r\nc\r\n");
     }
+    #[test]
+    fn total_message_budget_is_checked_before_routing() {
+        let mut broker=Broker::new();
+        let (socket,_peer)=socket_pair();
+        let (tx,rx)=sync_channel(4);
+        let id=broker.register(tx,socket).unwrap();
+        broker.subscribe(id,1,"events.created",None).unwrap();
+        let headers=b"NATS/1.0\r\n\r\n";
+        let max=vec![0;MAX_PAYLOAD-headers.len()];
+        broker.publish_from(id,"events.created",None,headers,&max).unwrap();
+        assert!(rx.try_recv().unwrap().starts_with(b"HMSG "));
+        let excess=vec![0;MAX_PAYLOAD-headers.len()+1];
+        assert!(broker.publish_from(id,"events.created",None,headers,&excess).is_err());
+        assert!(rx.try_recv().is_err());
+        assert!(broker.publish_from(id,"events.created",None,&vec![0;MAX_HEADERS+1],b"a").is_err());
+        assert!(rx.try_recv().is_err());
+        broker.publish_from(id,"events.created",None,b"", &vec![0;MAX_PAYLOAD]).unwrap();
+        assert!(rx.try_recv().unwrap().starts_with(b"MSG "));
+    }
+
 }
