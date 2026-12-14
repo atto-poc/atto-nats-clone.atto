@@ -511,6 +511,12 @@ mod bounded_peer_tests {
         let (mut client, mut peer) = pair();
         client.budget = IO_BUDGET;
         let writer = std::thread::spawn(move || {
+            // Consume the client's PING before closing: unread inbound data
+            // can cause a TCP reset and discard queued response bytes.
+            peer.set_read_timeout(Some(IO_BUDGET)).unwrap();
+            let mut ping = [0u8; 6];
+            peer.read_exact(&mut ping).unwrap();
+            assert_eq!(&ping, b"PING\r\n");
             // Subject and SID are one byte each. Eight payloads plus their
             // retained metadata cost exactly MAX_FLUSH_BYTES.
             let payload = vec![b'x'; MAX_MSG_BYTES - 2];
