@@ -156,6 +156,16 @@ impl Broker {
             }
         }
     }
+    fn publish_from(&mut self, client: u64, subject: &str, reply: Option<&str>, headers: &[u8], payload: &[u8]) -> io::Result<()> {
+        // A slow publisher may have been evicted by routing a previous
+        // frame in the same decoded read. Local CONNECT state is not authority.
+        if !self.clients.contains_key(&client) {
+            return Err(invalid("evicted publisher"));
+        }
+        self.publish(subject, reply, headers, payload);
+        Ok(())
+    }
+
     fn publish(&mut self, subject: &str, reply: Option<&str>, headers: &[u8], payload: &[u8]) {
         let selected = self.router.recipients(subject);
         let mut expire = Vec::new();
@@ -313,7 +323,7 @@ fn serve_client(mut socket: TcpStream, broker: Arc<Mutex<Broker>>) -> io::Result
                         broker
                             .lock()
                             .map_err(|_| invalid("poisoned broker"))?
-                            .publish(&subject, reply.as_deref(), &headers, &payload);
+                            .publish_from(id, &subject, reply.as_deref(), &headers, &payload)?;
                     }
                 }
             }
@@ -379,4 +389,41 @@ fn main() -> io::Result<()> {
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn socket_pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (socket, _) = listener.accept().unwrap();
+        (socket, peer)
+    }
+
+    #[test]
+    fn evicted_publisher_cannot_route_later_buffered_frames() {
+        let mut broker = Broker::new();
+        let (slow, _slow_peer) = socket_pair();
+        let (fast, _fast_peer) = socket_pair();
+        let (slow_tx, _slow_rx) = sync_channel(1);
+        let (fast_tx, fast_rx) = sync_channel(4);
+        let publisher = broker.register(slow_tx, slow).unwrap();
+        let subscriber = broker.register(fast_tx, fast).unwrap();
+        broker.subscribe(publisher, 1, "events.created", None).unwrap();
+        broker.subscribe(subscriber, 2, "events.created", None).unwrap();
+        // Fill the publisher's output deterministically. Its first publication
+        // is authorized, but self-delivery overflows and evicts that session.
+        broker.send(publisher, b"PONG\r\n".to_vec());
+        broker.publish_from(publisher, "events.created", None, b"", b"a").unwrap();
+        assert!(!broker.clients.contains_key(&publisher));
+        assert!(!broker.by_client.contains_key(&publisher));
+        assert_eq!(fast_rx.try_recv().unwrap(), b"MSG events.created 2 1\r\na\r\n");
+        assert!(broker.publish_from(publisher, "events.created", None, b"", b"b").is_err());
+        assert!(fast_rx.try_recv().is_err());
+        // Healthy peers still progress after the eviction.
+        broker.publish_from(subscriber, "events.created", None, b"", b"c").unwrap();
+        assert_eq!(fast_rx.try_recv().unwrap(), b"MSG events.created 2 1\r\nc\r\n");
+    }
 }
