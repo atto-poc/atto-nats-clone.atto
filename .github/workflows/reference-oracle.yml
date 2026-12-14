@@ -37,12 +37,14 @@ jobs:
           cargo test --manifest-path tools/guest-gate/Cargo.toml --all-targets --locked --verbose
           cargo test --manifest-path tools/tcp-interop/Cargo.toml --all-targets --locked --verbose
           cargo test --manifest-path tools/byte-transport/Cargo.toml --all-targets --locked --verbose
+          cargo test --manifest-path tools/nats-conformance/Cargo.toml --all-targets --locked --verbose
       - name: Strict Clippy (Rust-only tools)
         run: |
           cargo clippy --manifest-path tools/reference/Cargo.toml --all-targets --locked -- -D warnings
           cargo clippy --manifest-path tools/guest-gate/Cargo.toml --all-targets --locked -- -D warnings
           cargo clippy --manifest-path tools/tcp-interop/Cargo.toml --all-targets --locked -- -D warnings
           cargo clippy --manifest-path tools/byte-transport/Cargo.toml --all-targets --locked -- -D warnings
+          cargo clippy --manifest-path tools/nats-conformance/Cargo.toml --all-targets --locked -- -D warnings
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
