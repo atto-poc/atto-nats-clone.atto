@@ -184,11 +184,15 @@ impl AppendGate {
     }
 
     pub fn fence(&mut self) -> Result<(), ModelError> {
+        // Seal and retire outstanding authority even if the identity counters
+        // cannot advance. Publish term and epoch as one checked pair.
         self.sealed = true;
-        self.term = self.term.checked_add(1).ok_or(ModelError::Overflow)?;
-        self.epoch = self.epoch.checked_add(1).ok_or(ModelError::Overflow)?;
-        // Reconcile on-disk log before becoming writable in another epoch.
         self.inflight = None;
+        let term = self.term.checked_add(1).ok_or(ModelError::Overflow)?;
+        let epoch = self.epoch.checked_add(1).ok_or(ModelError::Overflow)?;
+        self.term = term;
+        self.epoch = epoch;
+        // Reconcile on-disk log before becoming writable in another epoch.
         Ok(())
     }
 
@@ -559,6 +563,43 @@ mod tests {
         }
         assert!(states > 100 && transitions > 5000);
         println!("ACK_LEDGER_REFINEMENT states={states} transitions={transitions}");
+    }
+
+    #[test]
+    fn append_fence_exhaustion_retires_authority_without_partial_identity() {
+        for (term,epoch) in [(u64::MAX,1),(1,u64::MAX),(u64::MAX,u64::MAX)] {
+            let mut gate=AppendGate::new(3).unwrap();
+            gate.term=term;gate.epoch=epoch;
+            let ticket=gate.reserve().unwrap();
+            assert_eq!(gate.fence(),Err(ModelError::Overflow));
+            assert!(gate.sealed&&gate.inflight.is_none());
+            assert_eq!((gate.term,gate.epoch),(term,epoch));
+            assert_eq!(gate.commit(&ticket,3),Err(ModelError::StaleEpoch));
+            assert_eq!(gate.reserve(),Err(ModelError::Sealed));
+            assert_eq!(gate.committed(),0);
+        }
+    }
+
+    #[test]
+    fn exhausted_ack_counters_fail_without_wrapping_or_mutating_pending() {
+        let mut ledger=AckLedger::new(2).unwrap();
+        ledger.next_sequence=u64::MAX-1;
+        ledger.ack_floor=u64::MAX-2;
+        let ticket=ledger.deliver().unwrap();
+        assert_eq!(ticket.sequence,u64::MAX-1);
+        assert_eq!(ledger.deliver(),Err(ModelError::Overflow));
+        assert_eq!(ledger.next_sequence,u64::MAX);
+        assert_eq!(ledger.in_flight(),1);
+        *ledger.pending.get_mut(&ticket.sequence).unwrap()=u32::MAX;
+        assert_eq!(ledger.redeliver(&ticket),Err(ModelError::Overflow));
+        assert_eq!(ledger.pending[&ticket.sequence],u32::MAX);
+        ledger.epoch=u64::MAX;
+        assert_eq!(ledger.advance_epoch(),Err(ModelError::Overflow));
+        assert_eq!(ledger.epoch,u64::MAX);
+        assert_eq!(ledger.acknowledge(&ticket),Err(ModelError::StaleEpoch));
+        assert_eq!(ledger.acknowledge(&DeliveryToken{epoch:u64::MAX,sequence:ticket.sequence}),Ok(u64::MAX-1));
+        assert_eq!(ledger.in_flight(),0);
+        assert_eq!(ledger.deliver(),Err(ModelError::Overflow));
     }
 
 }
