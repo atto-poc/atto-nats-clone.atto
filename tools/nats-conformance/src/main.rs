@@ -17,6 +17,23 @@ use std::net::TcpStream;
 use std::process::ExitCode;
 use std::time::Duration;
 
+// Independent harness limits: never allocate from an unchecked peer length.
+const MAX_MSG_BYTES: usize = 1024 * 1024;
+const MAX_INFO_UPDATES: usize = 32;
+const MAX_FLUSH_FRAMES: usize = 1024;
+const MAX_FLUSH_BYTES: usize = 8 * 1024 * 1024;
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn checked_msg_wire_len(size: usize) -> io::Result<usize> {
+    if size > MAX_MSG_BYTES {
+        return Err(invalid("MSG exceeds conformance payload limit"));
+    }
+    size.checked_add(2).ok_or_else(|| invalid("MSG size overflow"))
+}
+
 struct Client {
     stream: TcpStream,
 }
@@ -73,7 +90,14 @@ impl Client {
         // Servers may send asynchronous INFO updates at any time (nats-server
         // does after CONNECT); clients must accept and skip them.
         let mut line = self.line()?;
-        while line.starts_with("INFO ") { line = self.line()?; }
+        let mut updates = 0;
+        while line.starts_with("INFO ") {
+            updates += 1;
+            if updates > MAX_INFO_UPDATES {
+                return Err(invalid("too many asynchronous INFO updates"));
+            }
+            line = self.line()?;
+        }
         if line == "PONG" { return Ok(Frame::Pong); }
         if line == "PING" { return Ok(Frame::Ping); }
         if line == "+OK" { return Ok(Frame::Ok); }
@@ -83,7 +107,7 @@ impl Client {
             let size: usize = parts[parts.len() - 1]
                 .parse()
                 .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bad MSG size"))?;
-            let mut payload = vec![0u8; size + 2];
+            let mut payload = vec![0u8; checked_msg_wire_len(size)?];
             self.stream.read_exact(&mut payload)?;
             if !payload.ends_with(b"\r\n") {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "MSG payload missing CRLF"));
@@ -99,17 +123,35 @@ impl Client {
     fn flush(&mut self) -> io::Result<Vec<Frame>> {
         self.send("PING\r\n")?;
         let mut frames = Vec::new();
+        let mut bytes = 0usize;
         loop {
             match self.frame()? {
                 Frame::Pong => return Ok(frames),
-                other => frames.push(other),
+                other => {
+                    let cost = match &other {
+                        Frame::Msg { subject, sid, reply, payload } =>
+                            subject.len() + sid.len() + reply.as_ref().map_or(0, String::len) + payload.len(),
+                        Frame::Err(text) => text.len(),
+                        _ => 0,
+                    };
+                    bytes = bytes.checked_add(cost).ok_or_else(|| invalid("flush size overflow"))?;
+                    if frames.len() >= MAX_FLUSH_FRAMES || bytes > MAX_FLUSH_BYTES {
+                        return Err(invalid("flush response budget exhausted"));
+                    }
+                    frames.push(other);
+                }
             }
         }
     }
 
     fn closed(&mut self) -> bool {
         let mut b = [0u8; 1];
-        matches!(self.stream.read(&mut b), Ok(0) | Err(_))
+        // A timeout or WouldBlock is not evidence of a closed connection.
+        match self.stream.peek(&mut b) {
+            Ok(0) => true,
+            Err(e) => matches!(e.kind(), io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted),
+            Ok(_) => false,
+        }
     }
 }
 
@@ -317,5 +359,61 @@ fn main() -> ExitCode {
             eprintln!("nats_conformance {addr}: io error: {e}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod bounded_peer_tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    fn pair() -> (Client, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        (Client { stream }, peer)
+    }
+
+    #[test]
+    fn payload_length_rejected_before_body_read() {
+        assert_eq!(checked_msg_wire_len(0).unwrap(), 2);
+        assert_eq!(checked_msg_wire_len(MAX_MSG_BYTES).unwrap(), MAX_MSG_BYTES + 2);
+        for n in [MAX_MSG_BYTES + 1, usize::MAX] {
+            assert_eq!(checked_msg_wire_len(n).unwrap_err().kind(), io::ErrorKind::InvalidData);
+            let (mut client, mut peer) = pair();
+            write!(peer, "MSG a 1 {n}\r\n").unwrap();
+            // No body is sent; a timeout rather than InvalidData would fail.
+            assert_eq!(client.frame().unwrap_err().kind(), io::ErrorKind::InvalidData);
+        }
+    }
+
+    #[test]
+    fn valid_empty_message_and_async_info() {
+        let (mut client, mut peer) = pair();
+        peer.write_all(b"INFO {}\r\nMSG a 1 0\r\n\r\n").unwrap();
+        assert_eq!(client.frame().unwrap(), msg("a", "1", None, b""));
+    }
+
+    #[test]
+    fn info_flood_rejected() {
+        let (mut client, mut peer) = pair();
+        peer.write_all("INFO {}\r\n".repeat(MAX_INFO_UPDATES + 1).as_bytes()).unwrap();
+        assert_eq!(client.frame().unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn flush_frame_flood_rejected_without_waiting_for_pong() {
+        let (mut client, mut peer) = pair();
+        peer.write_all("PING\r\n".repeat(MAX_FLUSH_FRAMES + 1).as_bytes()).unwrap();
+        assert_eq!(client.flush().unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn quiet_socket_is_not_closed() {
+        let (mut client, peer) = pair();
+        assert!(!client.closed());
+        drop(peer);
+        assert!(client.closed());
     }
 }
