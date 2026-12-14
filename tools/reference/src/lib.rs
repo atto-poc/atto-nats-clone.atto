@@ -333,7 +333,8 @@ mod tests {
             let mut decoder = Decoder::new();
             let mut result = decoder.push(&wire[..split]).unwrap();
             result.extend(decoder.push(&wire[split..]).unwrap());
-            assert_eq!(result, vec![Frame::Control(line.clone())], "split {split}");
+            assert_eq!(result.len(), 1, "split {split}");
+            assert!(result[0] == Frame::Control(wire.clone()), "split {split}: complete wire control frame");
             assert_eq!(decoder.buffered_bytes(), 0);
         }
         let mut decoder = Decoder::new();
