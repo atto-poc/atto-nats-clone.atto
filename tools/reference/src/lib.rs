@@ -62,13 +62,17 @@ impl Decoder {
         }
         self.buffer.extend_from_slice(bytes);
         let mut frames = Vec::new();
+        let mut consumed = 0;
         loop {
-            let Some(line_end) = self.buffer.windows(2).position(|w| w == b"\r\n") else {
+            // Retain the unconsumed suffix and compact only once per push.
+            // Repeated front drains made a coalesced run of tiny frames quadratic.
+            let view = &self.buffer[consumed..];
+            let Some(line_end) = view.windows(2).position(|w| w == b"\r\n") else {
                 // A CR immediately after a maximum-length line may be the
                 // first half of the delimiter, not an extra content byte.
-                let pending_cr = self.buffer.len() == MAX_CONTROL_LINE + 1
-                    && self.buffer.last() == Some(&b'\r');
-                if self.buffer.len() > MAX_CONTROL_LINE && !pending_cr {
+                let pending_cr = view.len() == MAX_CONTROL_LINE + 1
+                    && view.last() == Some(&b'\r');
+                if view.len() > MAX_CONTROL_LINE && !pending_cr {
                     return Err(Error::Limit);
                 }
                 break;
@@ -77,7 +81,7 @@ impl Decoder {
                 return Err(Error::Limit);
             }
             let line =
-                std::str::from_utf8(&self.buffer[..line_end]).map_err(|_| Error::InvalidCommand)?;
+                std::str::from_utf8(&view[..line_end]).map_err(|_| Error::InvalidCommand)?;
             let tokens: Vec<&str> = line.split_ascii_whitespace().collect();
             if tokens.is_empty() {
                 return Err(Error::InvalidCommand);
@@ -90,7 +94,8 @@ impl Decoder {
                 if !valid_client_command(line, &tokens, &op) {
                     return Err(Error::InvalidCommand);
                 }
-                let control = self.buffer.drain(..line_end + 2).collect();
+                let control = view[..line_end + 2].to_vec();
+                consumed += line_end + 2;
                 frames.push(Frame::Control(control));
                 continue;
             }
@@ -131,20 +136,20 @@ impl Decoder {
             if frame_end > MAX_BUFFER {
                 return Err(Error::Limit);
             }
-            if self.buffer.len() < frame_end {
+            if view.len() < frame_end {
                 break;
             }
-            if &self.buffer[frame_end - 2..frame_end] != b"\r\n" {
+            if &view[frame_end - 2..frame_end] != b"\r\n" {
                 return Err(Error::BadTerminator);
             }
-            let headers = self.buffer[body_start..body_start + header_len].to_vec();
+            let headers = view[body_start..body_start + header_len].to_vec();
             if header_mode
                 && (!headers.starts_with(b"NATS/1.0\r\n") || !headers.ends_with(b"\r\n\r\n"))
             {
                 return Err(Error::BadHeaders);
             }
-            let payload = self.buffer[body_start + header_len..frame_end - 2].to_vec();
-            self.buffer.drain(..frame_end);
+            let payload = view[body_start + header_len..frame_end - 2].to_vec();
+            consumed += frame_end;
             frames.push(Frame::Publish {
                 subject,
                 reply,
@@ -152,6 +157,7 @@ impl Decoder {
                 payload,
             });
         }
+        self.buffer.drain(..consumed);
         Ok(frames)
     }
 
@@ -345,6 +351,28 @@ mod tests {
         oversized.push(b' ');
         oversized.extend_from_slice(b"\r\n");
         assert_eq!(Decoder::new().push(&oversized), Err(Error::Limit));
+    }
+
+    #[test]
+    fn coalesced_controls_and_partial_publish_keep_exact_suffix() {
+        let mut decoder=Decoder::new();
+        let mut input=b"PING\r\n".repeat(32768);
+        input.extend_from_slice(b"PUB f 4\r\n\0\r");
+        let frames=decoder.push(&input).unwrap();
+        assert_eq!(frames.len(),32768);
+        assert!(frames.iter().all(|frame|matches!(frame,Frame::Control(raw) if raw==b"PING\r\n")));
+        assert_eq!(decoder.buffered_bytes(),11);
+        let frames=decoder.push(b"\n\xff\r\nPONG\r\n").unwrap();
+        assert_eq!(frames,vec![
+            Frame::Publish{subject:"f".into(),reply:None,headers:vec![],payload:b"\0\r\n\xff".to_vec()},
+            Frame::Control(b"PONG\r\n".to_vec()),
+        ]);
+        assert_eq!(decoder.buffered_bytes(),0);
+        // An invalid command after valid frames must still poison the push;
+        // a partial success must never escape to the routing caller.
+        assert_eq!(decoder.push(b"PING\r\nBAD\r\n"),Err(Error::InvalidCommand));
+        assert_eq!(decoder.buffered_bytes(),0);
+        assert_eq!(decoder.push(b"PING\r\n"),Err(Error::Poisoned));
     }
 
     #[test]
