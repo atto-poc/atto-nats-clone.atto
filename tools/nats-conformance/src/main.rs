@@ -385,6 +385,19 @@ fn run(addr: &str) -> io::Result<Checker> {
     nocrlf.send_bytes(b"PUB foo 2\r\nabZZ")?;
     c.check("payload without trailing CRLF is an -ERR", matches!(nocrlf.frame()?, Frame::Err(_)), true);
 
+    // A malformed UNSUB max is a protocol error, not an implicit UNSUB now.
+    // This is a wire oracle; neither Rust execution nor its success proves that
+    // this specific Atto source was compiled and run.
+    for bad_count in ["-1", "garbage", "99999999999"] {
+        let mut invalid = Client::connect(addr, PLAIN)?;
+        invalid.send(&format!("SUB {} 1\r\nUNSUB 1 {bad_count}\r\n", s("negative-unsub")))?;
+        c.check(
+            &format!("invalid UNSUB max {bad_count} returns -ERR"),
+            matches!(invalid.frame()?, Frame::Err(_)),
+            true,
+        );
+    }
+
     // Errors: invalid SUB subject keeps the connection; unknown op closes it.
     let mut bad = Client::connect(addr, PLAIN)?;
     bad.send("SUB foo..bar 1\r\n")?;
