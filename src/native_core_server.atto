@@ -297,7 +297,10 @@ pub async fnc reader_loop(
     if chunk.size() == 0 then break; fi
     pending = pending.concat(chunk);
     if pending.size() > 131072 then
-      await (nb writech outbox, Bytes.from_string("-ERR input limit\r\n"));
+      // Never park the reader behind its own saturated response mailbox.
+      if !(try writech outbox, Bytes.from_string("-ERR input limit\r\n")) then
+        outbox.close();
+      fi
       break;
     fi
     let int consumed = 0;
@@ -371,7 +374,10 @@ pub async fnc reader_loop(
       fi
     }
     if stopping then
-      await (nb writech outbox, Bytes.from_string("-ERR protocol error\r\n"));
+      // An overflowing response mailbox is terminal, not a reason to wait.
+      if !(try writech outbox, Bytes.from_string("-ERR protocol error\r\n")) then
+        outbox.close();
+      fi
       break;
     fi
     pending = pending.slice(consumed, pending.size());
