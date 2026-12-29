@@ -2,6 +2,8 @@
 //! This is a Rust test model, not a guest server or authentication implementation.
 //! All authorization MUST be rechecked when a message is actually routed.
 
+use std::sync::Arc;
+
 use crate::{subject_matches, valid_publish_subject, valid_subscribe_pattern};
 
 const MAX_RULES: usize = 128;
@@ -63,15 +65,26 @@ impl RuleSet {
 
 /// Not a transferable wire capability. Its private fields prevent accidental
 /// construction by callers of the model. Runtime must also fence identity.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct SubscriptionLease {
     filter: String,
+    incarnation: Arc<()>,
     account: u64,
     revision: u64,
 }
 
+impl PartialEq for SubscriptionLease {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.incarnation, &other.incarnation)
+            && self.account == other.account && self.revision == other.revision
+            && self.filter == other.filter
+    }
+}
+impl Eq for SubscriptionLease {}
+
 /// Publish rights and subscribe/delivery rights are deliberately separate.
 pub struct SubjectPolicy {
+    incarnation: Arc<()>,
     account: u64,
     revision: u64,
     publish: RuleSet,
@@ -81,6 +94,7 @@ pub struct SubjectPolicy {
 impl SubjectPolicy {
     pub fn new(account: u64, publish: RuleSet, subscribe: RuleSet) -> Self {
         Self {
+            incarnation: Arc::new(()),
             account,
             revision: 1,
             publish,
@@ -107,6 +121,7 @@ impl SubjectPolicy {
         }
         Ok(SubscriptionLease {
             filter: filter.to_owned(),
+            incarnation: Arc::clone(&self.incarnation),
             account: self.account,
             revision: self.revision,
         })
@@ -119,7 +134,8 @@ impl SubjectPolicy {
         lease: &SubscriptionLease,
         concrete_subject: &str,
     ) -> Result<(), PolicyError> {
-        if lease.account != self.account || lease.revision != self.revision {
+        if !Arc::ptr_eq(&lease.incarnation, &self.incarnation)
+            || lease.account != self.account || lease.revision != self.revision {
             return Err(PolicyError::StaleLease);
         }
         if concrete_subject.len() > MAX_SUBJECT_BYTES || !valid_publish_subject(concrete_subject) {
@@ -290,4 +306,21 @@ mod tests {
             Err(PolicyError::Denied)
         );
     }
+    #[test]
+    fn fresh_policy_same_account_and_revision_cannot_reuse_retired_lease() {
+        let read = rules(&["events.>"], &[]);
+        let old = {
+            let p = SubjectPolicy::new(7, rules(&[], &[]), read.clone());
+            let lease = p.subscribe("events.>").unwrap();
+            assert!(p.authorize_delivery(&lease, "events.public").is_ok());
+            lease
+        };
+        let p = SubjectPolicy::new(7, rules(&[], &[]), read);
+        let fresh = p.subscribe("events.>").unwrap();
+        assert_ne!(old, fresh);
+        assert_eq!(fresh, fresh.clone());
+        assert_eq!(p.authorize_delivery(&old, "events.public"), Err(PolicyError::StaleLease));
+        assert!(p.authorize_delivery(&fresh, "events.public").is_ok());
+    }
+
 }

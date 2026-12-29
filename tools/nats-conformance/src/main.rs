@@ -15,10 +15,46 @@ use std::env;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+// Independent harness limits: never allocate from an unchecked peer length.
+const MAX_MSG_BYTES: usize = 1024 * 1024;
+const MAX_INFO_UPDATES: usize = 32;
+const MAX_FLUSH_FRAMES: usize = 1024;
+const MAX_FLUSH_BYTES: usize = 8 * 1024 * 1024;
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn checked_msg_wire_len(size: usize) -> io::Result<usize> {
+    if size > MAX_MSG_BYTES {
+        return Err(invalid("MSG exceeds conformance payload limit"));
+    }
+    size.checked_add(2).ok_or_else(|| invalid("MSG size overflow"))
+}
+
+const IO_BUDGET: Duration = Duration::from_secs(10);
+
+fn remaining(deadline: Instant) -> io::Result<Duration> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(io::Error::new(io::ErrorKind::TimedOut, "conformance deadline expired"));
+    }
+    Ok(left)
+}
+
+fn normalize_timeout(e: io::Error) -> io::Error {
+    if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) {
+        io::Error::new(io::ErrorKind::TimedOut, "conformance deadline expired")
+    } else {
+        e
+    }
+}
 
 struct Client {
     stream: TcpStream,
+    budget: Duration,
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone)]
@@ -33,9 +69,10 @@ enum Frame {
 impl Client {
     fn connect(addr: &str, options: &str) -> io::Result<Client> {
         let stream = TcpStream::connect(addr)?;
-        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        stream.set_read_timeout(Some(IO_BUDGET))?;
+        stream.set_write_timeout(Some(IO_BUDGET))?;
         stream.set_nodelay(true)?;
-        let mut c = Client { stream };
+        let mut c = Client { stream, budget: IO_BUDGET };
         let info = c.line()?;
         if !info.starts_with("INFO {") || !info.trim_end().ends_with('}') {
             return Err(io::Error::new(io::ErrorKind::InvalidData, format!("bad INFO: {info}")));
@@ -45,18 +82,50 @@ impl Client {
     }
 
     fn send(&mut self, text: &str) -> io::Result<()> {
-        self.stream.write_all(text.as_bytes())
+        self.send_bytes(text.as_bytes())
     }
 
     fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.stream.write_all(bytes)
+        self.write_until(bytes, Instant::now() + self.budget)
+    }
+
+    fn write_until(&mut self, mut bytes: &[u8], deadline: Instant) -> io::Result<()> {
+        while !bytes.is_empty() {
+            self.stream.set_write_timeout(Some(remaining(deadline)?))?;
+            match self.stream.write(bytes) {
+                Ok(0) => return Err(io::Error::new(io::ErrorKind::WriteZero, "short peer write")),
+                Ok(n) => bytes = &bytes[n..],
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(normalize_timeout(e)),
+            }
+        }
+        remaining(deadline)?;
+        Ok(())
+    }
+
+    fn read_until(&mut self, mut bytes: &mut [u8], deadline: Instant) -> io::Result<()> {
+        while !bytes.is_empty() {
+            self.stream.set_read_timeout(Some(remaining(deadline)?))?;
+            match self.stream.read(bytes) {
+                Ok(0) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "short peer read")),
+                Ok(n) => bytes = &mut bytes[n..],
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(normalize_timeout(e)),
+            }
+        }
+        remaining(deadline)?;
+        Ok(())
     }
 
     fn line(&mut self) -> io::Result<String> {
+        self.line_until(Instant::now() + self.budget)
+    }
+
+    fn line_until(&mut self, deadline: Instant) -> io::Result<String> {
         let mut out = Vec::new();
         loop {
             let mut b = [0u8; 1];
-            self.stream.read_exact(&mut b)?;
+            self.read_until(&mut b, deadline)?;
             out.push(b[0]);
             if out.ends_with(b"\r\n") {
                 out.truncate(out.len() - 2);
@@ -70,10 +139,21 @@ impl Client {
     }
 
     fn frame(&mut self) -> io::Result<Frame> {
+        self.frame_until(Instant::now() + self.budget)
+    }
+
+    fn frame_until(&mut self, deadline: Instant) -> io::Result<Frame> {
         // Servers may send asynchronous INFO updates at any time (nats-server
         // does after CONNECT); clients must accept and skip them.
-        let mut line = self.line()?;
-        while line.starts_with("INFO ") { line = self.line()?; }
+        let mut line = self.line_until(deadline)?;
+        let mut updates = 0;
+        while line.starts_with("INFO ") {
+            updates += 1;
+            if updates > MAX_INFO_UPDATES {
+                return Err(invalid("too many asynchronous INFO updates"));
+            }
+            line = self.line_until(deadline)?;
+        }
         if line == "PONG" { return Ok(Frame::Pong); }
         if line == "PING" { return Ok(Frame::Ping); }
         if line == "+OK" { return Ok(Frame::Ok); }
@@ -84,7 +164,7 @@ impl Client {
                 .parse()
                 .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bad MSG size"))?;
             let mut payload = vec![0u8; checked_msg_wire_len(size)?];
-            self.stream.read_exact(&mut payload)?;
+            self.read_until(&mut payload, deadline)?;
             if !payload.ends_with(b"\r\n") {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "MSG payload missing CRLF"));
             }
@@ -97,19 +177,39 @@ impl Client {
 
     /// Send PING and collect every frame up to the matching PONG.
     fn flush(&mut self) -> io::Result<Vec<Frame>> {
-        self.send("PING\r\n")?;
+        let deadline = Instant::now() + self.budget;
+        self.write_until(b"PING\r\n", deadline)?;
         let mut frames = Vec::new();
+        let mut bytes = 0usize;
         loop {
-            match self.frame()? {
+            match self.frame_until(deadline)? {
                 Frame::Pong => return Ok(frames),
-                other => frames.push(other),
+                other => {
+                    let cost = match &other {
+                        Frame::Msg { subject, sid, reply, payload } =>
+                            subject.len() + sid.len() + reply.as_ref().map_or(0, String::len) + payload.len(),
+                        Frame::Err(text) => text.len(),
+                        _ => 0,
+                    };
+                    bytes = bytes.checked_add(cost).ok_or_else(|| invalid("flush size overflow"))?;
+                    if frames.len() >= MAX_FLUSH_FRAMES || bytes > MAX_FLUSH_BYTES {
+                        return Err(invalid("flush response budget exhausted"));
+                    }
+                    frames.push(other);
+                }
             }
         }
     }
 
     fn closed(&mut self) -> bool {
         let mut b = [0u8; 1];
-        matches!(self.stream.read(&mut b), Ok(0) | Err(_))
+        if self.stream.set_read_timeout(Some(self.budget)).is_err() { return false; }
+        // A timeout or WouldBlock is not evidence of a closed connection.
+        match self.stream.peek(&mut b) {
+            Ok(0) => true,
+            Err(e) => matches!(e.kind(), io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted),
+            Ok(_) => false,
+        }
     }
 }
 
@@ -128,16 +228,6 @@ impl Checker {
             eprintln!("FAIL {name}:\n  want {want:?}\n  got  {got:?}");
         }
     }
-}
-
-const MAX_CONFORMANCE_MSG_BYTES: usize = 1024 * 1024;
-
-fn checked_msg_wire_len(size: usize) -> io::Result<usize> {
-    if size > MAX_CONFORMANCE_MSG_BYTES {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "MSG exceeds 1 MiB conformance cap"));
-    }
-    size.checked_add(2)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "MSG size overflow"))
 }
 
 const PLAIN: &str = r#"{"verbose":false,"pedantic":false,"protocol":1}"#;
@@ -295,6 +385,19 @@ fn run(addr: &str) -> io::Result<Checker> {
     nocrlf.send_bytes(b"PUB foo 2\r\nabZZ")?;
     c.check("payload without trailing CRLF is an -ERR", matches!(nocrlf.frame()?, Frame::Err(_)), true);
 
+    // A malformed UNSUB max is a protocol error, not an implicit UNSUB now.
+    // This is a wire oracle; neither Rust execution nor its success proves that
+    // this specific Atto source was compiled and run.
+    for bad_count in ["-1", "garbage", "99999999999"] {
+        let mut invalid = Client::connect(addr, PLAIN)?;
+        invalid.send(&format!("SUB {} 1\r\nUNSUB 1 {bad_count}\r\n", s("negative-unsub")))?;
+        c.check(
+            &format!("invalid UNSUB max {bad_count} returns -ERR"),
+            matches!(invalid.frame()?, Frame::Err(_)),
+            true,
+        );
+    }
+
     // Errors: invalid SUB subject keeps the connection; unknown op closes it.
     let mut bad = Client::connect(addr, PLAIN)?;
     bad.send("SUB foo..bar 1\r\n")?;
@@ -331,16 +434,129 @@ fn main() -> ExitCode {
 }
 
 #[cfg(test)]
-mod tests {
+mod bounded_peer_tests {
     use super::*;
+    use std::net::TcpListener;
+
+    fn pair() -> (Client, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        (Client { stream, budget: Duration::from_millis(100) }, peer)
+    }
 
     #[test]
-    fn msg_read_allocation_is_bounded_before_network_read() {
+    fn payload_length_rejected_before_body_read() {
         assert_eq!(checked_msg_wire_len(0).unwrap(), 2);
-        assert_eq!(checked_msg_wire_len(500_000).unwrap(), 500_002);
-        assert_eq!(checked_msg_wire_len(MAX_CONFORMANCE_MSG_BYTES).unwrap(), 1_048_578);
-        for length in [MAX_CONFORMANCE_MSG_BYTES + 1, usize::MAX] {
-            assert_eq!(checked_msg_wire_len(length).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(checked_msg_wire_len(MAX_MSG_BYTES).unwrap(), MAX_MSG_BYTES + 2);
+        for n in [MAX_MSG_BYTES + 1, usize::MAX] {
+            assert_eq!(checked_msg_wire_len(n).unwrap_err().kind(), io::ErrorKind::InvalidData);
+            let (mut client, mut peer) = pair();
+            write!(peer, "MSG a 1 {n}\r\n").unwrap();
+            // No body is sent; a timeout rather than InvalidData would fail.
+            assert_eq!(client.frame().unwrap_err().kind(), io::ErrorKind::InvalidData);
         }
     }
+
+    #[test]
+    fn valid_empty_message_and_async_info() {
+        let (mut client, mut peer) = pair();
+        peer.write_all(b"INFO {}\r\nMSG a 1 0\r\n\r\n").unwrap();
+        assert_eq!(client.frame().unwrap(), msg("a", "1", None, b""));
+    }
+
+    #[test]
+    fn info_flood_rejected() {
+        let (mut client, mut peer) = pair();
+        peer.write_all("INFO {}\r\n".repeat(MAX_INFO_UPDATES + 1).as_bytes()).unwrap();
+        assert_eq!(client.frame().unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn flush_frame_flood_rejected_without_waiting_for_pong() {
+        let (mut client, mut peer) = pair();
+        peer.write_all("PING\r\n".repeat(MAX_FLUSH_FRAMES + 1).as_bytes()).unwrap();
+        assert_eq!(client.flush().unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn quiet_socket_is_not_closed() {
+        let (mut client, peer) = pair();
+        assert!(!client.closed());
+        drop(peer);
+        assert!(client.closed());
+    }
+    #[test]
+    fn trickle_body_cannot_extend_absolute_frame_deadline() {
+        let (mut client, mut peer) = pair();
+        client.budget = Duration::from_millis(160);
+        peer.write_all(b"MSG a 1 12\r\n").unwrap();
+        let writer = std::thread::spawn(move || {
+            for _ in 0..12 {
+                if peer.write_all(b"x").is_err() { break; }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            let _ = peer.write_all(b"\r\n");
+        });
+        assert_eq!(client.frame().unwrap_err().kind(), io::ErrorKind::TimedOut);
+        drop(client);
+        writer.join().unwrap();
+    }
+
+    #[test]
+    fn flush_deadline_spans_individual_frames() {
+        let (mut client, mut peer) = pair();
+        client.budget = Duration::from_millis(160);
+        let writer = std::thread::spawn(move || {
+            for _ in 0..12 {
+                if peer.write_all(b"+OK\r\n").is_err() { break; }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            let _ = peer.write_all(b"PONG\r\n");
+        });
+        assert_eq!(client.flush().unwrap_err().kind(), io::ErrorKind::TimedOut);
+        drop(client);
+        writer.join().unwrap();
+    }
+
+    fn flush_bytes(extra: bool) -> io::Result<Vec<Frame>> {
+        let (mut client, mut peer) = pair();
+        client.budget = IO_BUDGET;
+        let writer = std::thread::spawn(move || {
+            // Consume the client's PING before closing: unread inbound data
+            // can cause a TCP reset and discard queued response bytes.
+            peer.set_read_timeout(Some(IO_BUDGET)).unwrap();
+            let mut ping = [0u8; 6];
+            peer.read_exact(&mut ping).unwrap();
+            assert_eq!(&ping, b"PING\r\n");
+            // Subject and SID are one byte each. Eight payloads plus their
+            // retained metadata cost exactly MAX_FLUSH_BYTES.
+            let payload = vec![b'x'; MAX_MSG_BYTES - 2];
+            for _ in 0..8 {
+                write!(peer, "MSG a 1 {}\r\n", payload.len()).unwrap();
+                peer.write_all(&payload).unwrap();
+                peer.write_all(b"\r\n").unwrap();
+            }
+            if extra {
+                peer.write_all(b"MSG a 1 0\r\n\r\n").unwrap();
+            } else {
+                peer.write_all(b"PONG\r\n").unwrap();
+            }
+        });
+        let result = client.flush();
+        writer.join().unwrap();
+        result
+    }
+
+    #[test]
+    fn flush_exact_byte_budget_is_accepted() {
+        assert_eq!(flush_bytes(false).unwrap().len(), 8);
+    }
+
+    #[test]
+    fn flush_over_byte_budget_is_rejected() {
+        assert_eq!(flush_bytes(true).unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+
 }

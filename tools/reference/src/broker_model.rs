@@ -27,6 +27,7 @@ pub enum ModelError {
 
 /// Explicit ACK model: tracks holes. ACK of a later delivery cannot skip an
 /// earlier unacknowledged message, and unsolicited ACK cannot move the floor.
+#[cfg_attr(test, derive(Clone))]
 pub struct AckLedger {
     next_sequence: u64,
     ack_floor: u64,
@@ -183,11 +184,15 @@ impl AppendGate {
     }
 
     pub fn fence(&mut self) -> Result<(), ModelError> {
+        // Seal and retire outstanding authority even if the identity counters
+        // cannot advance. Publish term and epoch as one checked pair.
         self.sealed = true;
-        self.term = self.term.checked_add(1).ok_or(ModelError::Overflow)?;
-        self.epoch = self.epoch.checked_add(1).ok_or(ModelError::Overflow)?;
-        // Reconcile on-disk log before becoming writable in another epoch.
         self.inflight = None;
+        let term = self.term.checked_add(1).ok_or(ModelError::Overflow)?;
+        let epoch = self.epoch.checked_add(1).ok_or(ModelError::Overflow)?;
+        self.term = term;
+        self.epoch = epoch;
+        // Reconcile on-disk log before becoming writable in another epoch.
         Ok(())
     }
 
@@ -221,11 +226,15 @@ impl RouterModel {
     }
 
     pub fn subscribe(&mut self, subscription: Subscription) -> Result<(), ModelError> {
-        if !crate::valid_subscribe_pattern(&subscription.subject)
+        // Mirror SUB wire admission, including strictly positive SIDs and
+        // queue-group names without wildcard/control characters. Otherwise
+        // the reference router can report routing for unadmittable clients.
+        if subscription.id == 0
+            || !crate::valid_subscribe_pattern(&subscription.subject)
             || subscription
                 .queue
                 .as_ref()
-                .is_some_and(|q| q.is_empty() || q.chars().any(char::is_whitespace))
+                .is_some_and(|q| !crate::valid_queue_name(q))
         {
             return Err(ModelError::InvalidAck);
         }
@@ -449,4 +458,201 @@ mod tests {
         );
         assert_eq!(router.recipients("x"), vec![1]);
     }
+    // Execute the actual Rust ledger against an independent dense-state oracle.
+    // The reference uses a single vector of per-sequence statuses, not the
+    // ledger's maps/sets or its floor advancement algorithm.
+    #[test]
+    fn bounded_ack_ledger_refinement_over_reachable_states() {
+        #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+        struct Ref {
+            epoch: u64,
+            entries: Vec<u32>, // zero = acknowledged, positive = attempts
+        }
+        #[derive(Clone, Copy)]
+        enum Op {
+            Deliver,
+            Ack(u64, u64),
+            Retry(u64, u64),
+            Fence,
+        }
+        fn floor(r: &Ref) -> u64 {
+            r.entries.iter().take_while(|&&n| n == 0).count() as u64
+        }
+        fn check(ledger: &AckLedger, r: &Ref, cap: usize) {
+            assert_eq!(ledger.epoch, r.epoch);
+            assert_eq!(ledger.next_sequence, r.entries.len() as u64 + 1);
+            assert_eq!(ledger.ack_floor(), floor(r));
+            assert_eq!(ledger.in_flight(), r.entries.iter().filter(|&&x| x != 0).count());
+            assert_eq!(
+                ledger.pending.iter().map(|(&k, &v)| (k, v)).collect::<Vec<_>>(),
+                r.entries.iter().enumerate().filter(|(_, n)| **n != 0)
+                    .map(|(i, &n)| (i as u64 + 1, n)).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                ledger.acked_beyond_floor.iter().copied().collect::<Vec<_>>(),
+                r.entries.iter().enumerate().filter(|(i, n)| **n == 0 && *i as u64 + 1 > floor(r))
+                    .map(|(i, _)| i as u64 + 1).collect::<Vec<_>>()
+            );
+            assert!(r.entries.len() - floor(r) as usize <= cap);
+        }
+        fn apply(ledger: &mut AckLedger, r: &mut Ref, cap: usize, op: Op) {
+            let expected: Result<u64, ModelError> = match op {
+                Op::Deliver => {
+                    if r.entries.len() - floor(r) as usize == cap {
+                        Err(ModelError::Saturated)
+                    } else {
+                        r.entries.push(1);
+                        Ok(r.entries.len() as u64)
+                    }
+                }
+                Op::Fence => { r.epoch += 1; Ok(r.epoch) }
+                Op::Ack(seq, epoch) | Op::Retry(seq, epoch) => {
+                    if epoch != r.epoch {
+                        Err(ModelError::StaleEpoch)
+                    } else if seq == 0 || seq as usize > r.entries.len()
+                        || r.entries[seq as usize - 1] == 0 {
+                        Err(if matches!(op, Op::Ack(..)) { ModelError::InvalidAck } else { ModelError::NoDelivery })
+                    } else if matches!(op, Op::Ack(..)) {
+                        r.entries[seq as usize - 1] = 0;
+                        Ok(floor(r))
+                    } else {
+                        r.entries[seq as usize - 1] += 1;
+                        Ok(r.entries[seq as usize - 1] as u64)
+                    }
+                }
+            };
+            let actual = match op {
+                Op::Deliver => ledger.deliver().map(|t| { assert_eq!(t.epoch, r.epoch); t.sequence }),
+                Op::Fence => ledger.advance_epoch().map(|()| ledger.epoch),
+                Op::Ack(sequence, epoch) => ledger.acknowledge(&DeliveryToken {sequence, epoch}),
+                Op::Retry(sequence, epoch) => ledger.redeliver(&DeliveryToken {sequence, epoch}).map(u64::from),
+            };
+            assert_eq!(actual, expected);
+            check(ledger, r, cap);
+        }
+        let mut transitions = 0;
+        let mut states = 0;
+        for cap in [1, 2, 3] {
+            let initial = Ref { epoch: 1, entries: vec![] };
+            let mut seen = BTreeSet::from([initial.clone()]);
+            let mut queue = std::collections::VecDeque::from([(initial, AckLedger::new(cap).unwrap())]);
+            while let Some((r, ledger)) = queue.pop_front() {
+                states += 1;
+                check(&ledger, &r, cap);
+                let mut ops = Vec::new();
+                if r.entries.len() < 4 { ops.push(Op::Deliver); }
+                if r.epoch < 3 { ops.push(Op::Fence); }
+                for seq in 0..=5 {
+                    for epoch in 0..=3 {
+                        ops.push(Op::Ack(seq, epoch));
+                        // Keep the explored graph finite without omitting invalid retries.
+                        if epoch != r.epoch || seq == 0 || seq as usize > r.entries.len()
+                            || r.entries[seq as usize - 1] < 3 {
+                            ops.push(Op::Retry(seq, epoch));
+                        }
+                    }
+                }
+                for op in ops {
+                    let mut next = r.clone();
+                    let mut actual = ledger.clone();
+                    apply(&mut actual, &mut next, cap, op);
+                    transitions += 1;
+                    if seen.insert(next.clone()) { queue.push_back((next, actual)); }
+                }
+            }
+        }
+        assert!(states > 100 && transitions > 5000);
+        println!("ACK_LEDGER_REFINEMENT states={states} transitions={transitions}");
+    }
+
+    #[test]
+    fn append_fence_exhaustion_retires_authority_without_partial_identity() {
+        for (term,epoch) in [(u64::MAX,1),(1,u64::MAX),(u64::MAX,u64::MAX)] {
+            let mut gate=AppendGate::new(3).unwrap();
+            gate.term=term;gate.epoch=epoch;
+            let ticket=gate.reserve().unwrap();
+            assert_eq!(gate.fence(),Err(ModelError::Overflow));
+            assert!(gate.sealed&&gate.inflight.is_none());
+            assert_eq!((gate.term,gate.epoch),(term,epoch));
+            assert_eq!(gate.commit(&ticket,3),Err(ModelError::StaleEpoch));
+            assert_eq!(gate.reserve(),Err(ModelError::Sealed));
+            assert_eq!(gate.committed(),0);
+        }
+    }
+
+    #[test]
+    fn exhausted_ack_counters_fail_without_wrapping_or_mutating_pending() {
+        let mut ledger=AckLedger::new(2).unwrap();
+        ledger.next_sequence=u64::MAX-1;
+        ledger.ack_floor=u64::MAX-2;
+        let ticket=ledger.deliver().unwrap();
+        assert_eq!(ticket.sequence,u64::MAX-1);
+        assert_eq!(ledger.deliver(),Err(ModelError::Overflow));
+        assert_eq!(ledger.next_sequence,u64::MAX);
+        assert_eq!(ledger.in_flight(),1);
+        *ledger.pending.get_mut(&ticket.sequence).unwrap()=u32::MAX;
+        assert_eq!(ledger.redeliver(&ticket),Err(ModelError::Overflow));
+        assert_eq!(ledger.pending[&ticket.sequence],u32::MAX);
+        ledger.epoch=u64::MAX;
+        assert_eq!(ledger.advance_epoch(),Err(ModelError::Overflow));
+        assert_eq!(ledger.epoch,u64::MAX);
+        assert_eq!(ledger.acknowledge(&ticket),Err(ModelError::StaleEpoch));
+        assert_eq!(ledger.acknowledge(&DeliveryToken{epoch:u64::MAX,sequence:ticket.sequence}),Ok(u64::MAX-1));
+        assert_eq!(ledger.in_flight(),0);
+        assert_eq!(ledger.deliver(),Err(ModelError::Overflow));
+    }
+
+    #[test]
+    fn bounded_router_refinement_under_subscription_churn() {
+        // Three subscription IDs: one direct, two in a single queue.
+        // Independent reference: presence bits and an unbounded (within this
+        // exploration) count of successful group dispatches.
+        let specs = [
+            Subscription {id:1,subject:"events.*".into(),queue:None},
+            Subscription {id:2,subject:"events.*".into(),queue:Some("q".into())},
+            Subscription {id:3,subject:"events.created".into(),queue:Some("q".into())},
+        ];
+        let mut transitions=0;
+        let mut routed=0;
+        // 9 operations: subscribe/unsubscribe each ID, publish two subjects,
+        // and a malformed wildcard publication. Exhaust all length-five histories.
+        for history in 0..9usize.pow(5) {
+            let mut router=RouterModel::new(2);
+            let mut present=[false;3];
+            let mut dispatch=0usize;
+            let mut choice=history;
+            for _ in 0..5 {
+                let op=choice%9;choice/=9;
+                if op<3 {
+                    let expect=if present[op] { Err(ModelError::InvalidAck) }
+                        else if present.iter().filter(|&&p|p).count()==2 { Err(ModelError::Saturated) }
+                        else {present[op]=true;Ok(())};
+                    assert_eq!(router.subscribe(specs[op].clone()),expect);
+                }else if op<6 {
+                    let idx=op-3;
+                    let expected=present[idx];present[idx]=false;
+                    if !present[1]&&!present[2]{dispatch=0;}
+                    assert_eq!(router.unsubscribe((idx+1) as u64),expected);
+                }else {
+                    let subject=match op {6=>"events.created",7=>"events.updated",_=>"events.*"};
+                    let mut expected=Vec::new();
+                    if op!=8 {
+                        if present[0]{expected.push(1);}
+                        let eligible:Vec<u64>=[(present[1],2),(present[2]&&op==6,3)]
+                            .into_iter().filter(|(p,_)|*p).map(|(_,id)|id).collect();
+                        if !eligible.is_empty(){expected.push(eligible[dispatch%eligible.len()]);dispatch+=1;routed+=1;}
+                    }
+                    assert_eq!(router.recipients(subject),expected,"history {history}");
+                }
+                assert_eq!(router.subscriptions.len(),present.iter().filter(|&&p|p).count());
+                assert!(router.group_cursors.len()<=1);
+                assert_eq!(router.group_cursors.get("q").copied().unwrap_or(0),dispatch);
+                transitions+=1;
+            }
+        }
+        assert_eq!(transitions,295245);
+        assert!(routed>0);
+        println!("ROUTER_REFINEMENT histories=59049 transitions={transitions} group_dispatches={routed}");
+    }
+
 }

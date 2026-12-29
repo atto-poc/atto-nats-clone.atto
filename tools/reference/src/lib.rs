@@ -62,9 +62,17 @@ impl Decoder {
         }
         self.buffer.extend_from_slice(bytes);
         let mut frames = Vec::new();
+        let mut consumed = 0;
         loop {
-            let Some(line_end) = self.buffer.windows(2).position(|w| w == b"\r\n") else {
-                if self.buffer.len() > MAX_CONTROL_LINE {
+            // Retain the unconsumed suffix and compact only once per push.
+            // Repeated front drains made a coalesced run of tiny frames quadratic.
+            let view = &self.buffer[consumed..];
+            let Some(line_end) = view.windows(2).position(|w| w == b"\r\n") else {
+                // A CR immediately after a maximum-length line may be the
+                // first half of the delimiter, not an extra content byte.
+                let pending_cr = view.len() == MAX_CONTROL_LINE + 1
+                    && view.last() == Some(&b'\r');
+                if view.len() > MAX_CONTROL_LINE && !pending_cr {
                     return Err(Error::Limit);
                 }
                 break;
@@ -73,7 +81,7 @@ impl Decoder {
                 return Err(Error::Limit);
             }
             let line =
-                std::str::from_utf8(&self.buffer[..line_end]).map_err(|_| Error::InvalidCommand)?;
+                std::str::from_utf8(&view[..line_end]).map_err(|_| Error::InvalidCommand)?;
             let tokens: Vec<&str> = line.split_ascii_whitespace().collect();
             if tokens.is_empty() {
                 return Err(Error::InvalidCommand);
@@ -86,7 +94,8 @@ impl Decoder {
                 if !valid_client_command(line, &tokens, &op) {
                     return Err(Error::InvalidCommand);
                 }
-                let control = self.buffer.drain(..line_end + 2).collect();
+                let control = view[..line_end + 2].to_vec();
+                consumed += line_end + 2;
                 frames.push(Frame::Control(control));
                 continue;
             }
@@ -127,20 +136,20 @@ impl Decoder {
             if frame_end > MAX_BUFFER {
                 return Err(Error::Limit);
             }
-            if self.buffer.len() < frame_end {
+            if view.len() < frame_end {
                 break;
             }
-            if &self.buffer[frame_end - 2..frame_end] != b"\r\n" {
+            if &view[frame_end - 2..frame_end] != b"\r\n" {
                 return Err(Error::BadTerminator);
             }
-            let headers = self.buffer[body_start..body_start + header_len].to_vec();
+            let headers = view[body_start..body_start + header_len].to_vec();
             if header_mode
                 && (!headers.starts_with(b"NATS/1.0\r\n") || !headers.ends_with(b"\r\n\r\n"))
             {
                 return Err(Error::BadHeaders);
             }
-            let payload = self.buffer[body_start + header_len..frame_end - 2].to_vec();
-            self.buffer.drain(..frame_end);
+            let payload = view[body_start + header_len..frame_end - 2].to_vec();
+            consumed += frame_end;
             frames.push(Frame::Publish {
                 subject,
                 reply,
@@ -148,6 +157,7 @@ impl Decoder {
                 payload,
             });
         }
+        self.buffer.drain(..consumed);
         Ok(frames)
     }
 
@@ -318,6 +328,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn maximum_control_line_admission_is_fragmentation_invariant() {
+        let mut line = b"CONNECT {".to_vec();
+        line.resize(MAX_CONTROL_LINE - 1, b' ');
+        line.push(b'}');
+        assert_eq!(line.len(), MAX_CONTROL_LINE);
+        let mut wire = line.clone();
+        wire.extend_from_slice(b"\r\n");
+        for split in 0..=wire.len() {
+            let mut decoder = Decoder::new();
+            let mut result = decoder.push(&wire[..split]).unwrap();
+            result.extend(decoder.push(&wire[split..]).unwrap());
+            assert_eq!(result.len(), 1, "split {split}");
+            assert!(result[0] == Frame::Control(wire.clone()), "split {split}: complete wire control frame");
+            assert_eq!(decoder.buffered_bytes(), 0);
+        }
+        let mut decoder = Decoder::new();
+        assert!(decoder.push(&wire[..MAX_CONTROL_LINE + 1]).unwrap().is_empty());
+        assert_eq!(decoder.push(b"x"), Err(Error::Limit));
+        assert_eq!(decoder.push(b"\n"), Err(Error::Poisoned));
+        let mut oversized = line;
+        oversized.push(b' ');
+        oversized.extend_from_slice(b"\r\n");
+        assert_eq!(Decoder::new().push(&oversized), Err(Error::Limit));
+    }
+
+    #[test]
+    fn coalesced_controls_and_partial_publish_keep_exact_suffix() {
+        let mut decoder=Decoder::new();
+        let mut input=b"PING\r\n".repeat(32768);
+        input.extend_from_slice(b"PUB f 4\r\n\0\r");
+        let frames=decoder.push(&input).unwrap();
+        assert_eq!(frames.len(),32768);
+        assert!(frames.iter().all(|frame|matches!(frame,Frame::Control(raw) if raw==b"PING\r\n")));
+        assert_eq!(decoder.buffered_bytes(),11);
+        let frames=decoder.push(b"\n\xff\r\nPONG\r\n").unwrap();
+        assert_eq!(frames,vec![
+            Frame::Publish{subject:"f".into(),reply:None,headers:vec![],payload:b"\0\r\n\xff".to_vec()},
+            Frame::Control(b"PONG\r\n".to_vec()),
+        ]);
+        assert_eq!(decoder.buffered_bytes(),0);
+        // An invalid command after valid frames must still poison the push;
+        // a partial success must never escape to the routing caller.
+        assert_eq!(decoder.push(b"PING\r\nBAD\r\n"),Err(Error::InvalidCommand));
+        assert_eq!(decoder.buffered_bytes(),0);
+        assert_eq!(decoder.push(b"PING\r\n"),Err(Error::Poisoned));
+    }
+
+    #[test]
     fn standard_pub_splits_at_every_tcp_byte() {
         let mut decoder = Decoder::new();
         let input = b"PING\r\nPUB foo.bar inbox 5\r\nhello\r\n";
@@ -408,6 +466,51 @@ mod tests {
         assert_eq!(a, partition_for(b"customer-42", 16).unwrap());
         assert!(a < 16);
         assert_eq!(partition_for(b"k", 0), Err(Error::InvalidPartitionCount));
+    }
+
+    // Exercise the real framing/recovery oracle at every possible torn-tail
+    // boundary. The expected prefix is computed from independently recorded
+    // record-end positions, not by interpreting bytes with the parser.
+    #[test]
+    fn bounded_wal_prefix_and_corruption_refinement() {
+        let payloads = [vec![], vec![0], vec![0, 255, 13, 10], vec![7; 31]];
+        let mut histories=0usize;
+        let mut cuts=0usize;
+        let mut corruptions=0usize;
+        for h in 0..4usize.pow(4) {
+            let mut choice=h;
+            let mut log=Vec::new();
+            let mut records=Vec::new();
+            let mut ends=Vec::new();
+            for _ in 0..4 {
+                let p=payloads[choice%4].clone(); choice/=4;
+                log.extend(encode_wal_record(&p).unwrap());
+                records.push(p);ends.push(log.len());
+            }
+            for cut in 0..=log.len() {
+                let complete=ends.iter().take_while(|&&end|end<=cut).count();
+                let expected_end=if complete==0 {0}else{ends[complete-1]};
+                assert_eq!(recover_wal(&log[..cut]).unwrap(),
+                           (records[..complete].to_vec(),expected_end),"history {h}, cut {cut}");
+                cuts+=1;
+            }
+            // Corrupt each checksum byte and each payload byte while retaining
+            // framing. Every complete CRC mismatch must be fatal, even at EOF.
+            let mut start=0;
+            for &end in &ends {
+                for at in start+4..end {
+                    let mut changed=log.clone();changed[at]^=1;
+                    assert_eq!(recover_wal(&changed),Err(Error::CorruptWal));
+                    assert_eq!(recover_wal(&changed[..end]),Err(Error::CorruptWal));
+                    corruptions+=2;
+                }
+                start=end;
+            }
+            histories+=1;
+        }
+        assert_eq!(histories,256);
+        assert!(cuts>10000&&corruptions>10000);
+        println!("WAL_PREFIX_REFINEMENT histories={histories} cuts={cuts} corruptions={corruptions}");
     }
 
     #[test]
