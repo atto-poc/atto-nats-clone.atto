@@ -76,7 +76,8 @@ pub struct SubscriptionLease {
 impl PartialEq for SubscriptionLease {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.incarnation, &other.incarnation)
-            && self.account == other.account && self.revision == other.revision
+            && self.account == other.account
+            && self.revision == other.revision
             && self.filter == other.filter
     }
 }
@@ -135,7 +136,9 @@ impl SubjectPolicy {
         concrete_subject: &str,
     ) -> Result<(), PolicyError> {
         if !Arc::ptr_eq(&lease.incarnation, &self.incarnation)
-            || lease.account != self.account || lease.revision != self.revision {
+            || lease.account != self.account
+            || lease.revision != self.revision
+        {
             return Err(PolicyError::StaleLease);
         }
         if concrete_subject.len() > MAX_SUBJECT_BYTES || !valid_publish_subject(concrete_subject) {
@@ -319,8 +322,10 @@ mod tests {
         let fresh = p.subscribe("events.>").unwrap();
         assert_ne!(old, fresh);
         assert_eq!(fresh, fresh.clone());
-        assert_eq!(p.authorize_delivery(&old, "events.public"), Err(PolicyError::StaleLease));
+        assert_eq!(
+            p.authorize_delivery(&old, "events.public"),
+            Err(PolicyError::StaleLease)
+        );
         assert!(p.authorize_delivery(&fresh, "events.public").is_ok());
     }
-
 }
