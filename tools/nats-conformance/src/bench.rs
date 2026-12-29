@@ -28,7 +28,9 @@ fn open(addr: &str) -> io::Result<(TcpStream, BufReader<TcpStream>)> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "missing INFO"));
     }
     let mut w = stream.try_clone()?;
-    w.write_all(b"CONNECT {\"verbose\":false,\"pedantic\":false,\"echo\":false,\"protocol\":1}\r\n")?;
+    w.write_all(
+        b"CONNECT {\"verbose\":false,\"pedantic\":false,\"echo\":false,\"protocol\":1}\r\n",
+    )?;
     Ok((stream, reader))
 }
 
@@ -38,8 +40,12 @@ fn ping_pong(w: &mut TcpStream, r: &mut BufReader<TcpStream>) -> io::Result<()> 
     loop {
         line.clear();
         r.read_line(&mut line)?;
-        if line == "PONG\r\n" { return Ok(()); }
-        if line.is_empty() { return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "closed")); }
+        if line == "PONG\r\n" {
+            return Ok(());
+        }
+        if line.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "closed"));
+        }
     }
 }
 
@@ -50,10 +56,16 @@ fn receive(r: &mut BufReader<TcpStream>, count: usize) -> io::Result<()> {
     while got < count {
         line.clear();
         if r.read_line(&mut line)? == 0 {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "subscriber closed"));
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "subscriber closed",
+            ));
         }
         if let Some(rest) = line.strip_prefix("MSG ") {
-            let size: usize = rest.split_whitespace().last().and_then(|s| s.parse().ok())
+            let size: usize = rest
+                .split_whitespace()
+                .last()
+                .and_then(|s| s.parse().ok())
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad MSG"))?;
             let mut payload = vec![0u8; size + 2];
             r.read_exact(&mut payload)?;
@@ -64,7 +76,10 @@ fn receive(r: &mut BufReader<TcpStream>, count: usize) -> io::Result<()> {
 }
 
 fn arg(args: &[String], name: &str, default: usize) -> usize {
-    args.windows(2).find(|w| w[0] == name).and_then(|w| w[1].parse().ok()).unwrap_or(default)
+    args.windows(2)
+        .find(|w| w[0] == name)
+        .and_then(|w| w[1].parse().ok())
+        .unwrap_or(default)
 }
 
 fn pubsub(addr: &str, pubs: usize, subs: usize, msgs: usize, size: usize) -> io::Result<()> {
@@ -99,16 +114,22 @@ fn pubsub(addr: &str, pubs: usize, subs: usize, msgs: usize, size: usize) -> io:
             while sent < share {
                 batch.clear();
                 let n = (share - sent).min(256);
-                for _ in 0..n { batch.extend_from_slice(&frame); }
+                for _ in 0..n {
+                    batch.extend_from_slice(&frame);
+                }
                 w.write_all(&batch)?;
                 sent += n;
             }
             ping_pong(&mut w, &mut r)
         }));
     }
-    for t in pub_threads { t.join().expect("publisher panicked")?; }
+    for t in pub_threads {
+        t.join().expect("publisher panicked")?;
+    }
     let mut last = start;
-    for t in sub_threads { last = last.max(t.join().expect("subscriber panicked")?); }
+    for t in sub_threads {
+        last = last.max(t.join().expect("subscriber panicked")?);
+    }
     let secs = last.duration_since(start).as_secs_f64();
     println!(
         "pubsub pubs={pubs} subs={subs} msgs={msgs} size={size} seconds={secs:.3} publish_rate={:.0} delivered_rate={:.0}",
@@ -136,7 +157,10 @@ fn reqrep(addr: &str, requests: usize, size: usize) -> io::Result<()> {
                 while !line.starts_with("MSG ") {
                     line.clear();
                     if r.read_line(&mut line)? == 0 {
-                        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "requester closed"));
+                        return Err(io::Error::new(
+                            io::ErrorKind::UnexpectedEof,
+                            "requester closed",
+                        ));
                     }
                 }
                 let parts: Vec<&str> = line.split_whitespace().collect();
@@ -169,10 +193,14 @@ fn reqrep(addr: &str, requests: usize, size: usize) -> io::Result<()> {
     let total = start.elapsed().as_secs_f64();
     responder.join().expect("responder panicked")?;
     samples.sort();
-    let pct = |p: f64| samples[((samples.len() as f64 * p) as usize).min(samples.len() - 1)].as_micros();
+    let pct =
+        |p: f64| samples[((samples.len() as f64 * p) as usize).min(samples.len() - 1)].as_micros();
     println!(
         "reqrep requests={requests} size={size} rate={:.0} p50_us={} p95_us={} p99_us={}",
-        requests as f64 / total, pct(0.50), pct(0.95), pct(0.99)
+        requests as f64 / total,
+        pct(0.50),
+        pct(0.95),
+        pct(0.99)
     );
     Ok(())
 }
@@ -184,13 +212,28 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let result = match args[1].as_str() {
-        "pubsub" => pubsub(&args[2], arg(&args, "--pubs", 1), arg(&args, "--subs", 1),
-                           arg(&args, "--msgs", 100_000), arg(&args, "--size", 16)),
-        "reqrep" => reqrep(&args[2], arg(&args, "--requests", 10_000), arg(&args, "--size", 16)),
-        _ => { eprintln!("unknown mode {}", args[1]); return ExitCode::from(2); }
+        "pubsub" => pubsub(
+            &args[2],
+            arg(&args, "--pubs", 1),
+            arg(&args, "--subs", 1),
+            arg(&args, "--msgs", 100_000),
+            arg(&args, "--size", 16),
+        ),
+        "reqrep" => reqrep(
+            &args[2],
+            arg(&args, "--requests", 10_000),
+            arg(&args, "--size", 16),
+        ),
+        _ => {
+            eprintln!("unknown mode {}", args[1]);
+            return ExitCode::from(2);
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => { eprintln!("nats_bench: {e}"); ExitCode::from(1) }
+        Err(e) => {
+            eprintln!("nats_bench: {e}");
+            ExitCode::from(1)
+        }
     }
 }
