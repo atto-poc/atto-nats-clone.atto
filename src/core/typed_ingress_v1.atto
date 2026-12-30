@@ -1,0 +1,167 @@
+use namespace core;
+
+// Typed but UNTRUSTED client ingress values. Do not confuse these public
+// classes with capabilities. Constructors are intentionally forgeable: the
+// Atto session actor must obtain trusted state from a runtime-minted
+// connection lease and compare it under critical state access before acting.
+// Real guest runtime delivery and compiler admission remain NOT_EXECUTED.
+pub define class UntrustedSessionClaim as
+  pub val int session_id;
+  pub val int incarnation;
+  pub val int account_id;
+  pub val int policy_revision;
+
+  pub constructor(int session_id, int incarnation,
+                  int account_id, int policy_revision) {
+    self.session_id = session_id;
+    self.incarnation = incarnation;
+    self.account_id = account_id;
+    self.policy_revision = policy_revision;
+  }
+end
+
+// Request payloads never carry an authorization credential or a mutable
+// actor-state pointer. A verified runtime CONTROL channel must separately
+// mint ConnectAuthorized and STOP authority; neither is modeled here.
+pub define class UntrustedConnect as
+  pub val UntrustedSessionClaim session;
+  pub val int protocol_version;
+
+  pub constructor(UntrustedSessionClaim session, int protocol_version) {
+    self.session = session;
+    self.protocol_version = protocol_version;
+  }
+end
+
+pub define class UntrustedSubscribe as
+  pub val UntrustedSessionClaim session;
+  pub val int sid;
+  pub val String filter;
+  pub val int queue_group_id;
+
+  pub constructor(UntrustedSessionClaim session, int sid,
+                  String filter, int queue_group_id) {
+    self.session = session;
+    self.sid = sid;
+    self.filter = filter;
+    self.queue_group_id = queue_group_id;
+  }
+end
+
+pub define class UntrustedUnsubscribe as
+  pub val UntrustedSessionClaim session;
+  pub val int sid;
+  pub val int max_messages;
+
+  pub constructor(UntrustedSessionClaim session, int sid, int max_messages) {
+    self.session = session;
+    self.sid = sid;
+    self.max_messages = max_messages;
+  }
+end
+
+pub define class UntrustedPublishComplete as
+  pub val UntrustedSessionClaim session;
+  pub val String subject;
+  pub val int opaque_body_handle;
+  pub val int declared_bytes;
+  pub val int received_bytes;
+
+  pub constructor(UntrustedSessionClaim session, String subject,
+                  int opaque_body_handle, int declared_bytes,
+                  int received_bytes) {
+    self.session = session;
+    self.subject = subject;
+    self.opaque_body_handle = opaque_body_handle;
+    self.declared_bytes = declared_bytes;
+    self.received_bytes = received_bytes;
+  }
+end
+
+// These functions check lexical/shape constraints ONLY. They do not mint
+// capabilities, authorize NATS traffic or modify actor state. All expected
+// identity parameters must come from the LIVE, runtime-verified session,
+// not from this client-controlled payload. Callers must recheck under
+// critical/ownership rules and reauthorize concrete subjects at enqueue.
+pub fnc session_claim_matches_live(
+    borrow UntrustedSessionClaim claim,
+    int live_session, int live_incarnation,
+    int live_account, int live_policy_revision
+): bool {
+  if live_session <= 0 || live_incarnation <= 0 ||
+     live_account <= 0 || live_policy_revision <= 0 then
+    return false;
+  fi
+  if claim.session_id != live_session ||
+     claim.incarnation != live_incarnation ||
+     claim.account_id != live_account ||
+     claim.policy_revision != live_policy_revision then
+    return false;
+  fi
+  return true;
+}
+
+pub fnc preflight_connect(
+    borrow UntrustedConnect request,
+    int live_session, int live_incarnation,
+    int live_account, int live_policy_revision
+): bool {
+  if !session_claim_matches_live(rt borrow request.session,
+       live_session, live_incarnation, live_account, live_policy_revision) then
+    return false;
+  fi
+  // Authentication/token validation is intentionally NOT performed here.
+  // Supported protocol version range must be explicitly version-gated.
+  return request.protocol_version == 1;
+}
+
+pub fnc preflight_subscribe(
+    borrow UntrustedSubscribe request,
+    int live_session, int live_incarnation,
+    int live_account, int live_policy_revision
+): bool {
+  if !session_claim_matches_live(rt borrow request.session,
+       live_session, live_incarnation, live_account, live_policy_revision) then
+    return false;
+  fi
+  if request.sid <= 0 || request.queue_group_id < 0 then
+    return false;
+  fi
+  return valid_subscribe_pattern(request.filter);
+}
+
+pub fnc preflight_unsubscribe(
+    borrow UntrustedUnsubscribe request,
+    int live_session, int live_incarnation,
+    int live_account, int live_policy_revision
+): bool {
+  if !session_claim_matches_live(rt borrow request.session,
+       live_session, live_incarnation, live_account, live_policy_revision) then
+    return false;
+  fi
+  // A zero max means immediate UNSUB; positive max is an absolute NATS
+  // delivery ceiling, not a count to subtract from any actor state.
+  return request.sid > 0 &&
+         request.max_messages >= 0 && request.max_messages <= 1048576;
+}
+
+pub fnc preflight_publish_complete(
+    borrow UntrustedPublishComplete request,
+    int live_session, int live_incarnation,
+    int live_account, int live_policy_revision
+): bool {
+  if !session_claim_matches_live(rt borrow request.session,
+       live_session, live_incarnation, live_account, live_policy_revision) then
+    return false;
+  fi
+  if !valid_publish_subject(request.subject) ||
+     request.opaque_body_handle <= 0 ||
+     request.declared_bytes < 0 || request.declared_bytes > 1048576 ||
+     request.received_bytes != request.declared_bytes then
+    return false;
+  fi
+  // This is NOT a borrow-checked body-handle or ACL check. The owning actor
+  // must verify the handle was minted for this same incarnation, has not
+  // been moved or released, and holds exactly these immutable binary bytes.
+  return true;
+}
