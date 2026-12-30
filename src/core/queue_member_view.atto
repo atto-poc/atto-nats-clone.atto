@@ -1,4 +1,4 @@
-use namespace core;
+use namespace nats_core;
 
 // Rotate across two eligible subscriptions in the same queue group.
 // Keep both records in the router and copy out only scalar routing data.
