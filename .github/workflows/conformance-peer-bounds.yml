@@ -1,0 +1,22 @@
+name: NATS conformance harness peer bounds
+on:
+  pull_request:
+    paths:
+      - 'tools/nats-conformance/**'
+      - '.github/workflows/conformance-peer-bounds.yml'
+permissions:
+  contents: read
+jobs:
+  harness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact source and execute loopback negative tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          cargo test --manifest-path tools/nats-conformance/Cargo.toml --locked --all-targets
