@@ -53,11 +53,8 @@ define actor ConsumerActor as
   }
 
   receive(ActorMail<int> mail): void {
-    if mail.value == 1 then
-      self.reserve_delivery();
-    elif mail.value == -1 then
-      self.fence_generation();
-    fi
+    // DENY-ALL: Delivery reservation and consumer generation fencing require a supervisor-authorized lease, not user integer mail.
+    // Keep state {} and critical methods intact for checked compiler lowering.
     return;
   }
 end

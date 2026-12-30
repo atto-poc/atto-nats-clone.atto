@@ -130,6 +130,67 @@ pub fn probe(address: SocketAddr) -> ProbeResult<()> {
     Ok(())
 }
 
+/// Saturation adversary against an actual separately verified Atto server.
+///
+/// A subscriber that stops reading must not park the shared router when its
+/// bounded outbound queue fills. Two unrelated healthy clients must still
+/// complete SUB -> PUB -> MSG and PING barriers during the same process run.
+/// This does not claim the slow socket has been forcibly retired by a deadline.
+pub fn probe_slow_consumer_isolation(address: SocketAddr) -> ProbeResult<()> {
+    let (mut slow, mut slow_inbound) = connect_and_ping(address)?;
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|err| err.to_string())?
+        .as_nanos();
+    let slow_subject = format!("atto.slow.{nonce}");
+    send(
+        &mut slow,
+        format!("SUB {slow_subject} 901\r\nPING\r\n").as_bytes(),
+    )?;
+    expect_pong(&mut slow_inbound)?;
+
+    // Deliberately stop reading from slow_inbound. Send more than the bounded
+    // outbox plus typical kernel receive buffers while an unrelated publisher
+    // remains live. Reject indefinite router backpressure with socket timeouts.
+    let (mut publisher, mut pub_inbound) = connect_and_ping(address)?;
+    let payload = vec![b'X'; 65_536];
+    let publish_header = format!("PUB {slow_subject} {}\r\n", payload.len());
+    for _ in 0..160 {
+        send(&mut publisher, publish_header.as_bytes())?;
+        send(&mut publisher, &payload)?;
+        send(&mut publisher, b"\r\n")?;
+    }
+    send(&mut publisher, b"PING\r\n")?;
+    expect_pong(&mut pub_inbound)?;
+
+    let (mut healthy, mut healthy_inbound) = connect_and_ping(address)?;
+    let healthy_subject = format!("atto.healthy.{nonce}");
+    send(
+        &mut healthy,
+        format!("SUB {healthy_subject} 902\r\nPING\r\n").as_bytes(),
+    )?;
+    expect_pong(&mut healthy_inbound)?;
+    send(
+        &mut publisher,
+        format!("PUB {healthy_subject} 3\r\n").as_bytes(),
+    )?;
+    send(&mut publisher, b"a\x00z\r\nPING\r\n")?;
+    expect_pong(&mut pub_inbound)?;
+    expected_message(&mut healthy_inbound, &healthy_subject, 902, b"a\x00z")?;
+
+    // A disconnected healthy subscriber must not stall later route progress.
+    drop(healthy_inbound);
+    drop(healthy);
+    send(
+        &mut publisher,
+        format!("PUB {healthy_subject} 1\r\n!\r\nPING\r\n").as_bytes(),
+    )?;
+    expect_pong(&mut pub_inbound)?;
+    drop(slow_inbound);
+    drop(slow);
+    Ok(())
+}
+
 fn connect_and_ping(address: SocketAddr) -> ProbeResult<(TcpStream, BufReader<TcpStream>)> {
     let mut writer = TcpStream::connect_timeout(&address, TIMEOUT)
         .map_err(|error| format!("could not connect to {address}: {error}"))?;

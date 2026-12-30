@@ -48,13 +48,8 @@ define actor QueueGroupActor as
   }
 
   receive(ActorMail<int> mail): void {
-    if mail.value == 1 then
-      self.add_member();
-    elif mail.value == -1 then
-      self.remove_member();
-    elif mail.value == 2 then
-      self.select_next();
-    fi
+    // DENY-ALL: Membership and round-robin changes require an authenticated typed router command fenced to a live subscription generation.
+    // Keep state {} and critical methods intact for checked compiler lowering.
     return;
   }
 end
