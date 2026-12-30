@@ -1,0 +1,49 @@
+name: Native AOT NATS protocol parity
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: llvm
+            repository: atto-source.llvm
+            revision: 6ff02ef76b9ef7a7507d9ad5e30f942c175180c0
+            tree: 2a55a518e7f371ae02c885bb46c1a5f9f4753871
+          - backend: cranelift
+            repository: atto-source.cranelift
+            revision: 9fbe66b6a15f7d46dc1d9083decea6c2a675920e
+            tree: d02a2ac25cf3ab3824278b910716f63fc0f1ea9e
+            runtime: 7120cab91f03cfa5e05005b4673d8de81ebc1805
+            runtime_tree: faf0f802cda5c486682948903bb7fe8330b98593
+          - backend: net
+            repository: atto-source.net
+            revision: 4629422c2e776869f9c48f51f32fad40c4c56d46
+            tree: 000c0d05ed3d6ec41d0203a0f59126dfa9252dd8
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    env:
+      BACKEND: ${{ matrix.backend }}
+      COMPILER_REPOSITORY: ${{ matrix.repository }}
+      COMPILER_REVISION: ${{ matrix.revision }}
+      COMPILER_TREE: ${{ matrix.tree }}
+      RUNTIME_REVISION: ${{ matrix.runtime }}
+      RUNTIME_TREE: ${{ matrix.runtime_tree }}
+      DEMO_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        if: matrix.backend == 'net'
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build exact source and run real native protocol guests
+        run: bash ci/native-parity.sh

@@ -13,7 +13,7 @@ use std::env;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::ExitCode;
-use std::sync::{Arc, Barrier};
+use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -49,28 +49,46 @@ fn ping_pong(w: &mut TcpStream, r: &mut BufReader<TcpStream>) -> io::Result<()> 
     }
 }
 
-/// Read MSG frames until `count` have arrived.
-fn receive(r: &mut BufReader<TcpStream>, count: usize) -> io::Result<()> {
+/// Read and verify every expected MSG header, payload and CRLF.
+fn receive(
+    r: &mut BufReader<TcpStream>,
+    count: usize,
+    subject: &str,
+    sid: &str,
+    size: usize,
+    byte: u8,
+    mut progress: impl FnMut(usize),
+) -> io::Result<()> {
+    let expected_header = format!("MSG {subject} {sid} {size}\r\n");
     let mut line = String::new();
+    let mut payload = vec![0u8; size + 2];
     let mut got = 0;
     while got < count {
         line.clear();
-        if r.read_line(&mut line)? == 0 {
+        if (&mut *r).take(4097).read_line(&mut line)? == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "subscriber closed",
             ));
         }
-        if let Some(rest) = line.strip_prefix("MSG ") {
-            let size: usize = rest
-                .split_whitespace()
-                .last()
-                .and_then(|s| s.parse().ok())
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad MSG"))?;
-            let mut payload = vec![0u8; size + 2];
-            r.read_exact(&mut payload)?;
-            got += 1;
+        if line.starts_with("INFO ") && line.len() <= 4096 {
+            continue;
         }
+        if line != expected_header {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unexpected MSG header",
+            ));
+        }
+        r.read_exact(&mut payload)?;
+        if !payload[..size].iter().all(|&value| value == byte) || &payload[size..] != b"\r\n" {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "wrong MSG payload",
+            ));
+        }
+        got += 1;
+        progress(got);
     }
     Ok(())
 }
@@ -82,18 +100,39 @@ fn arg(args: &[String], name: &str, default: usize) -> usize {
         .unwrap_or(default)
 }
 
-fn pubsub(addr: &str, pubs: usize, subs: usize, msgs: usize, size: usize) -> io::Result<()> {
+fn pubsub(
+    addr: &str,
+    pubs: usize,
+    subs: usize,
+    msgs: usize,
+    size: usize,
+    window: usize,
+) -> io::Result<()> {
+    if pubs == 0 || subs == 0 || msgs == 0 || size > 1000000 || (window > 0 && pubs != 1) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid pubsub workload; paced mode uses one publisher",
+        ));
+    }
     let subject = format!("bench.{}", std::process::id());
     let ready = Arc::new(Barrier::new(subs + 1));
+    let progress = Arc::new((Mutex::new(vec![0usize; subs]), Condvar::new()));
     let mut sub_threads = Vec::new();
-    for _ in 0..subs {
+    for subscriber in 0..subs {
         let (addr, subject, ready) = (addr.to_string(), subject.clone(), ready.clone());
+        let progress = progress.clone();
         sub_threads.push(thread::spawn(move || -> io::Result<Instant> {
             let (mut w, mut r) = open(&addr)?;
             w.write_all(format!("SUB {subject} 1\r\n").as_bytes())?;
             ping_pong(&mut w, &mut r)?;
             ready.wait();
-            receive(&mut r, msgs)?;
+            receive(&mut r, msgs, &subject, "1", size, b'p', |received| {
+                if window > 0 && (received % window.min(64) == 0 || received == msgs) {
+                    let (counts, changed) = &*progress;
+                    counts.lock().expect("delivery progress poisoned")[subscriber] = received;
+                    changed.notify_all();
+                }
+            })?;
             Ok(Instant::now())
         }));
     }
@@ -104,6 +143,7 @@ fn pubsub(addr: &str, pubs: usize, subs: usize, msgs: usize, size: usize) -> io:
     for p in 0..pubs {
         let share = msgs / pubs + usize::from(p < msgs % pubs);
         let (addr, subject, payload) = (addr.to_string(), subject.clone(), payload.clone());
+        let progress = progress.clone();
         pub_threads.push(thread::spawn(move || -> io::Result<()> {
             let (mut w, mut r) = open(&addr)?;
             let mut frame = format!("PUB {subject} {}\r\n", payload.len()).into_bytes();
@@ -113,7 +153,24 @@ fn pubsub(addr: &str, pubs: usize, subs: usize, msgs: usize, size: usize) -> io:
             let mut sent = 0;
             while sent < share {
                 batch.clear();
-                let n = (share - sent).min(256);
+                let mut n = (share - sent).min(256);
+                if window > 0 {
+                    n = n.min(window);
+                    let (counts, changed) = &*progress;
+                    let (_counts, timeout) = changed
+                        .wait_timeout_while(
+                            counts.lock().expect("delivery progress poisoned"),
+                            Duration::from_secs(60),
+                            |counts| sent + n > counts.iter().copied().min().unwrap() + window,
+                        )
+                        .expect("delivery progress poisoned");
+                    if timeout.timed_out() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "delivery window exhausted",
+                        ));
+                    }
+                }
                 for _ in 0..n {
                     batch.extend_from_slice(&frame);
                 }
@@ -132,7 +189,7 @@ fn pubsub(addr: &str, pubs: usize, subs: usize, msgs: usize, size: usize) -> io:
     }
     let secs = last.duration_since(start).as_secs_f64();
     println!(
-        "pubsub pubs={pubs} subs={subs} msgs={msgs} size={size} seconds={secs:.3} publish_rate={:.0} delivered_rate={:.0}",
+        "pubsub pubs={pubs} subs={subs} msgs={msgs} size={size} window={window} seconds={secs:.3} publish_rate={:.0} delivered_rate={:.0}",
         msgs as f64 / secs,
         (msgs * subs) as f64 / secs
     );
@@ -144,7 +201,12 @@ fn reqrep(addr: &str, requests: usize, size: usize) -> io::Result<()> {
     let inbox = format!("_INBOX.{}", std::process::id());
     let ready = Arc::new(Barrier::new(2));
     let responder = {
-        let (addr, subject, ready) = (addr.to_string(), subject.clone(), ready.clone());
+        let (addr, subject, inbox, ready) = (
+            addr.to_string(),
+            subject.clone(),
+            inbox.clone(),
+            ready.clone(),
+        );
         thread::spawn(move || -> io::Result<()> {
             let (mut w, mut r) = open(&addr)?;
             w.write_all(format!("SUB {subject} 1\r\n").as_bytes())?;
@@ -164,10 +226,28 @@ fn reqrep(addr: &str, requests: usize, size: usize) -> io::Result<()> {
                     }
                 }
                 let parts: Vec<&str> = line.split_whitespace().collect();
-                let len: usize = parts.last().and_then(|s| s.parse().ok()).unwrap_or(0);
-                let mut payload = vec![0u8; len + 2];
+                if parts.len() != 5
+                    || parts[1] != subject
+                    || parts[2] != "1"
+                    || parts[3] != inbox
+                    || parts[4].parse::<usize>().ok() != Some(size)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "invalid request header",
+                    ));
+                }
+                let mut payload = vec![0u8; size + 2];
                 r.read_exact(&mut payload)?;
-                let mut reply = format!("PUB {} {len}\r\n", parts[3]).into_bytes();
+                if !payload[..size].iter().all(|&value| value == b'r')
+                    || &payload[size..] != b"\r\n"
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "invalid request payload",
+                    ));
+                }
+                let mut reply = format!("PUB {inbox} {size}\r\n").into_bytes();
                 reply.extend_from_slice(&payload);
                 w.write_all(&reply)?;
             }
@@ -187,7 +267,7 @@ fn reqrep(addr: &str, requests: usize, size: usize) -> io::Result<()> {
     for _ in 0..requests {
         let t0 = Instant::now();
         w.write_all(&frame)?;
-        receive(&mut r, 1)?;
+        receive(&mut r, 1, &inbox, "2", size, b'r', |_| {})?;
         samples.push(t0.elapsed());
     }
     let total = start.elapsed().as_secs_f64();
@@ -218,6 +298,7 @@ fn main() -> ExitCode {
             arg(&args, "--subs", 1),
             arg(&args, "--msgs", 100_000),
             arg(&args, "--size", 16),
+            arg(&args, "--window", 0),
         ),
         "reqrep" => reqrep(
             &args[2],
