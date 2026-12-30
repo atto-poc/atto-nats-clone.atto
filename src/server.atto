@@ -99,7 +99,7 @@ fnc valid_subject(borrow! Bytes subject, bool wildcards) -> bool {
         val int byte = subject.byte_at(j);
         if byte <= 32 || byte == 127 do return false; fi
         if byte == 42 || byte == 62 do
-          if !wildcards || length != 1 || (byte == 62 && i != n) do return false; fi
+          if !wildcards || (byte == 62 && length == 1 && i != n) do return false; fi
         fi
         set j <- j + 1;
       done
