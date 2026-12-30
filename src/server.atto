@@ -681,7 +681,7 @@ susp fnc session(take! NioConnection socket, int slot, int generation, Channel<C
 }
 
 susp fnc coordinator(take! NioConnection socket, int slot, int generation, Channel<Command> requests, Channel<int> available) -> int {
-  val Channel<Bytes> outbox = Channel<Bytes>.bounded(64);
+  val Channel<Bytes> outbox = Channel<Bytes>.bounded(512);
   val Channel<int> forced = Channel<int>.bounded(2);
   val result = trap! await session(take! socket, slot, generation, requests, outbox, forced);
   await control(requests, 11, slot, generation, 0, outbox, forced);
