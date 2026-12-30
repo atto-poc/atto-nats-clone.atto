@@ -46,14 +46,14 @@ case "$BACKEND" in
     net)
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends libsqlite3-dev
-        dotnet run -c Release --project "$compiler_root/verification/Ores.Net.Tests"
+        (cd "$compiler_root" && dotnet run -c Release --project verification/Ores.Net.Tests)
         project="$compiler_root/compiler/Ores.Net.Compiler"
         runtime="$compiler_root/runtime/Ores.Net.Runtime.Http/Ores.Net.Runtime.Http.csproj"
         mkdir -p "$output/generated"
-        dotnet build "$project" -c Release
-        dotnet run --project "$project" -c Release --no-build -- \
+        (cd "$compiler_root" && dotnet build "$project" -c Release)
+        (cd "$compiler_root" && dotnet run --project "$project" -c Release --no-build -- \
             emit-owned-nominal-modules-csharp "$source" --root "$GITHUB_WORKSPACE" \
-            --out "$output/generated/NominalProgram.g.cs" > "$output/source-receipt.json"
+            --out "$output/generated/NominalProgram.g.cs") > "$output/source-receipt.json"
         cat "$output/source-receipt.json"
         grep -q 'public static async Task<long> RunAsync()' "$output/generated/NominalProgram.g.cs"
         cat > "$output/generated/Program.cs" <<'CS'
