@@ -16,3 +16,7 @@ path = "src/main.rs"
 [[bin]]
 name = "nats_bench"
 path = "src/bench.rs"
+
+[[bin]]
+name = "nats_lifecycle"
+path = "src/lifecycle.rs"
