@@ -1,0 +1,28 @@
+use namespace nats_core;
+
+// Rotate across two eligible subscriptions in the same queue group.
+// Keep both records in the router and copy out only scalar routing data.
+define class QueueSubscription as
+  pub val int slot;
+  pub val int generation;
+end
+
+fnc member_at<lt! member>(
+  bool first_turn,
+  Borrow<QueueSubscription, lt=member> first,
+  Borrow<QueueSubscription, lt=member> second
+) -> Borrow<QueueSubscription, lt=member> {
+  if first_turn do return first; fi
+  return second;
+}
+
+pub fnc main() -> int {
+  val first = new QueueSubscription(3, 11);
+  val second = new QueueSubscription(8, 12);
+  val a = member_at(true, first, second).slot;
+  val b = member_at(false, first, second).slot;
+  val generation = member_at(true, first, second).generation;
+  if a neq first.slot || b neq second.slot do return 1; fi
+  if generation neq first.generation do return 2; fi
+  return a * 10 + b;
+}
