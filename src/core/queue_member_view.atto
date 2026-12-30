@@ -22,7 +22,7 @@ pub fnc main() -> int {
   val a = member_at(true, first, second).slot;
   val b = member_at(false, first, second).slot;
   val generation = member_at(true, first, second).generation;
-  if a != first.slot || b != second.slot do return 1; fi
-  if generation != first.generation do return 2; fi
+  if a neq first.slot || b neq second.slot do return 1; fi
+  if generation neq first.generation do return 2; fi
   return a * 10 + b;
 }
