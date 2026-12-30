@@ -32,6 +32,16 @@ AttoLang-first, single-repository implementation of a NATS Core + JetStream-comp
 
 The full project — application `.atto` source, Rust-only independent test oracle, integration fixtures, tests, CI, deployment, benchmarks and architecture — lives in this repository. The active compiler pins are maintained under [atto-lang](https://github.com/atto-lang).
 
+## Borrowing from two owners
+
+[Queue member selection](src/core/queue_member_view.atto) reads two eligible subscriptions on
+alternating turns. The selected record borrows from the router with `lt=member`. Only the slot
+and generation are copied out. The guest exits with `38`, encoding the order of slots 3 and 8.
+
+Run this standalone example with a compiler that supports the
+[named lifetime syntax](https://github.com/atto-lang/atto-spec/blob/6c0d0d0c635c2bd10efd3206b806289c95d13928/spec/27-inferred-lifetimes.md).
+The `lt!` binder is part of the signature. Ordinary calls infer their loans.
+
 ## Architectural rules
 
 - The executable core uses a single owner router task. The broader actor-based broker/consumer/stream/cluster design keeps persistent actor state inside `state { ... }`.
