@@ -1,26 +1,40 @@
 # AttoNATS
 
-## Native AttoLang NATS core server, 2026-11-13 (current)
+## Native AttoLang NATS core server, 2026-12-30 (current)
 
-`src/server.atto` is a NATS core server written entirely in AttoLang:
+`src/server.atto` is the executable NATS core server. Atto source owns
+binary protocol framing, subject wildcards, queue groups, request/reply,
+subscription state and MSG encoding. One router task exclusively owns the
+registry; each client has a scoped coordinator and affine split reader and
+coalescing writer. The root admits at most 32 active sessions. Per-client
+outboxes are bounded by both frame count and 4 MiB outstanding bytes; a
+stalled consumer is evicted without parking the router.
 
-- protocol parsing, subject wildcards, queue groups, request-reply and `MSG` encoding are all AttoLang code;
-- one router task owns all subscriptions;
-- each connection is split into a reader task and a coalescing writer task.
+The same modern source passed **34/34** black-box protocol checks, 80
+reconnect generations, 24 concurrent binary subscribers, and slow-consumer
+isolation on LLVM, Cranelift and .NET NativeAOT at one and four carriers,
+locally and in [Linux CI](https://github.com/atto-poc/atto-nats-clone.atto/actions/runs/52741802760).
+All three also passed the 10,000-message burst and 100,000-message
+delivery-credit paced workload. The original 31 checks also pass on
+official NATS 2.10.26; three extra Atto checks require stricter malformed
+UNSUB limit rejection.
 
-It passes **31/31** black-box checks in `tools/nats-conformance`, the same checks the official `nats-server` passes. Throughput on the Java backend is far below the 70% target (about 0.4% for fan-out, about 17% for request-reply round trips). LLVM and .NET cannot compile it yet. Evidence, commands and causes: [docs/NATIVE_ATTO_SERVER_2026_11_13.md](docs/NATIVE_ATTO_SERVER_2026_11_13.md).
+See [current native parity and comparative performance](docs/NATIVE_PARITY_2026_12_30.md).
+The [2026-11-13 Java reference](docs/NATIVE_ATTO_SERVER_2026_11_13.md)
+remains historical evidence. Headers, authentication, TLS, clustering
+and JetStream remain outside this executed core profile.
 
 The older sections below describe the earlier staged design; its Rust reference oracle is not part of the native server.
 
 AttoLang-first, single-repository implementation of a NATS Core + JetStream-compatible broker.
 
-**Current status:** implementation foundation. Not production ready, not yet certified protocol-compatible, and not yet compiler/guest-verified. This is not an upstream NATS distribution.
+**Broader target status:** JetStream and clustering remain implementation foundations. The executed core profile is experimental and does not constitute production protocol certification.
 
-The full project — application `.atto` source, Rust-only independent test oracle, integration fixtures, tests, CI, deployment, benchmarks and architecture — lives in this repository. The compiler is a pinned upstream dependency from [ores-truffle-oreslang](https://github.com/ores-truffle-oreslang).
+The full project — application `.atto` source, Rust-only independent test oracle, integration fixtures, tests, CI, deployment, benchmarks and architecture — lives in this repository. The active compiler pins are maintained under [atto-lang](https://github.com/atto-lang).
 
 ## Architectural rules
 
-- All mutable broker/consumer/stream/cluster state lives inside actor `state { ... }`.
+- The executable core uses a single owner router task. The broader actor-based broker/consumer/stream/cluster design keeps persistent actor state inside `state { ... }`.
 - A **non-suspending critical method** is the only mutation entrypoint; read-only snapshots do not escape borrows.
 - Absolutely no `await`, blocking filesystem call or network call while a critical state loan is held.
 - Actor turns own ordering; async tasks own network/disk/replication I/O; all mailboxes and in-flight tasks are bounded.

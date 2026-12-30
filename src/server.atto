@@ -1,558 +1,761 @@
 use namespace nats_core;
 
-// AttoNATS: native AttoLang NATS core server (spec chapter 26 primitives only).
-//
-// Protocol work is AttoLang: line framing, CONNECT/PUB/SUB/UNSUB/PING
-// parsing, subject validation and wildcard matching, queue-group selection,
-// MSG encoding. The runtime only provides async TCP, Bytes and channels.
-//
-// Concurrency:
-// - The accept loop splits each connection. A reader task parses the client's
-//   protocol; a writer task drains that client's bounded outbox.
-// - One router task exclusively owns all subscriptions and per-client flags.
-//   Readers send it requests in order; it writes MSG/PONG/+OK/-ERR frames to
-//   outboxes. Routing PING through the router guarantees PONG never overtakes
-//   messages caused by the same client's earlier PUBs (flush semantics).
-//
-// Supported: INFO, CONNECT (verbose, echo), PUB, SUB (with queue groups),
-// UNSUB [max], PING, PONG, wildcards `*` and `>`, request-reply via reply
-// subjects. Not supported: headers (HPUB), auth/TLS, clustering, JetStream.
-// Known gap: no try-send primitive yet, so a slow consumer back-pressures the
-// router instead of being disconnected as nats-server does.
+// AttoNATS core: the source owns framing, subscription state, queue selection,
+// protocol errors, client generation fences and slow-consumer admission.
+// The transport implements only the spec's affine Bytes and async TCP API.
+define class Command as
+  pub val int op;
+  pub val int slot;
+  pub val int generation;
+  pub val Bytes a;
+  pub val Bytes b;
+  pub val Bytes c;
+  pub val int number;
+  pub val Channel<Bytes> outbox;
+  pub val Channel<int> forced;
+end
 
-// ---- byte helpers --------------------------------------------------------
+fnc rem(int value, int divisor) -> int {
+  return value - (value / divisor) * divisor;
+}
 
-pub fnc decimal(int value): Bytes {
-  // Integer division is not specified portably (spec 17): subtract powers of ten.
-  if value == 0 then return Bytes.from_list([48]); fi
-  let int n = value;
-  let mut List<int> digits = [];
-  if n < 0 then
-    digits.add(45);
-    n = 0 - n;
+fnc decimal(int number) -> String {
+  val mut Array<int> reverse = new Array<int>();
+  let int value = number;
+  if value == 0 do reverse.add(48); fi
+  while value > 0 do
+    reverse.add(48 + rem(value, 10));
+    set value <- value / 10;
+  done
+  val mut Array<int> points = new Array<int>();
+  let int i = reverse.size;
+  while i > 0 do
+    set i <- i - 1;
+    points.add(reverse.get(i));
+  done
+  return String.from_codepoints(borrow! points).unwrap();
+}
+
+fnc is_space(int byte) -> bool {
+  return byte == 32 || byte == 9;
+}
+
+fnc word_is(borrow! Bytes buffer, int start, int limit, String upper) -> bool {
+  val word = Bytes.from_string(upper);
+  if limit - start != word.size() do
+    word.close();
+    return false;
   fi
-  val powers = [1000000000000000000, 100000000000000000, 10000000000000000,
-                1000000000000000, 100000000000000, 10000000000000, 1000000000000,
-                100000000000, 10000000000, 1000000000, 100000000, 10000000, 1000000,
-                100000, 10000, 1000, 100, 10, 1];
-  let bool started = false;
-  let int p = 0;
-  loop {
-    if p == powers.size then break; fi
-    val int power = powers.get(p);
-    let int digit = 0;
-    loop {
-      if n < power then break; fi
-      n = n - power;
-      digit = digit + 1;
-    }
-    if digit > 0 || started || power == 1 then
-      digits.add(48 + digit);
-      started = true;
+  let int i = 0;
+  let bool matches = true;
+  while i < word.size() && matches do
+    let int byte = buffer.byte_at(start + i);
+    if byte >= 97 && byte <= 122 do set byte <- byte - 32; fi
+    set matches <- byte == word.byte_at(i);
+    set i <- i + 1;
+  done
+  word.close();
+  return matches;
+}
+
+// The control line is bounded before parsing. Return pairs of byte offsets.
+fnc fields(borrow! Bytes buffer, int start, int limit) -> Array<int> {
+  val mut Array<int> result = new Array<int>();
+  let int i = start;
+  while i < limit do
+    while i < limit && is_space(buffer.byte_at(i)) do set i <- i + 1; done
+    if i < limit do
+      val int begin = i;
+      while i < limit && !is_space(buffer.byte_at(i)) do set i <- i + 1; done
+      result.add(begin);
+      result.add(i);
     fi
-    p = p + 1;
-  }
-  return Bytes.from_list(digits);
+  done
+  return take! result;
 }
 
-pub fnc crlf(): Bytes { return Bytes.from_list([13, 10]); }
-
-pub fnc is_space(int c): bool { return c == 32 || c == 9; }
-
-// ASCII case-insensitive comparison of buf[start, limit) with an upper-case word.
-pub fnc word_is(borrow Bytes buf, int start, int limit, string upper): bool {
-  val want = Bytes.from_string(upper);
-  if limit - start != want.size() then return false; fi
-  let int i = 0;
-  loop {
-    if i == want.size() then return true; fi
-    let int c = buf.byte_at(start + i);
-    if c >= 97 && c <= 122 then c = c - 32; fi
-    if c != want.byte_at(i) then return false; fi
-    i = i + 1;
-  }
-}
-
-// Split buf[start, limit) on spaces/tabs into a list of [begin, finish) pairs.
-pub fnc fields(borrow Bytes buf, int start, int limit): List<int> {
-  let mut List<int> out = [];
+fnc parse_count(borrow! Bytes buffer, int start, int limit) -> int {
+  if limit <= start || limit - start > 10 do return -1; fi
+  let int count = 0;
   let int i = start;
-  loop {
-    loop {
-      if i >= limit then break; fi
-      if !is_space(buf.byte_at(i)) then break; fi
-      i = i + 1;
-    }
-    if i >= limit then return out; fi
-    val int begin = i;
-    loop {
-      if i >= limit then break; fi
-      if is_space(buf.byte_at(i)) then break; fi
-      i = i + 1;
-    }
-    out.add(begin);
-    out.add(i);
-  }
+  while i < limit do
+    val int byte = buffer.byte_at(i);
+    if byte < 48 || byte > 57 do return -1; fi
+    set count <- count * 10 + byte - 48;
+    set i <- i + 1;
+  done
+  return count;
 }
 
-// Non-negative decimal in buf[start, limit); -1 if malformed or too long.
-pub fnc parse_count(borrow Bytes buf, int start, int limit): int {
-  if limit <= start || limit - start > 10 then return -1; fi
-  let int n = 0;
-  let int i = start;
-  loop {
-    if i == limit then return n; fi
-    val int c = buf.byte_at(i);
-    if c < 48 || c > 57 then return -1; fi
-    n = n * 10 + (c - 48);
-    i = i + 1;
-  }
-}
-
-// ---- subjects ------------------------------------------------------------
-
-// Valid subject: non-empty dot-separated tokens without spaces. Wildcards are
-// allowed only when `wildcards` is true: `*` as a whole token, `>` only as
-// the final whole token.
-pub fnc valid_subject(borrow Bytes s, bool wildcards): bool {
-  val int n = s.size();
-  if n == 0 then return false; fi
-  let int token_start = 0;
+fnc valid_subject(borrow! Bytes subject, bool wildcards) -> bool {
+  val int n = subject.size();
+  if n == 0 do return false; fi
+  let int start = 0;
   let int i = 0;
-  loop {
-    if i > n then return true; fi
-    if i == n || s.byte_at(i) == 46 then
-      val int len = i - token_start;
-      if len == 0 then return false; fi
-      if len == 1 then
-        val int c = s.byte_at(token_start);
-        if c == 42 || c == 62 then
-          if !wildcards then return false; fi
-          if c == 62 && i != n then return false; fi
+  while i <= n do
+    if i == n || subject.byte_at(i) == 46 do
+      val int length = i - start;
+      if length == 0 do return false; fi
+      let int j = start;
+      while j < i do
+        val int byte = subject.byte_at(j);
+        if byte <= 32 || byte == 127 do return false; fi
+        if byte == 42 || byte == 62 do
+          if !wildcards || (byte == 62 && length == 1 && i != n) do return false; fi
         fi
-      else
-        let int k = token_start;
-        loop {
-          if k == i then break; fi
-          val int c = s.byte_at(k);
-          if c == 42 || c == 62 then
-            if !wildcards then return false; fi
-          fi
-          k = k + 1;
-        }
-      fi
-      token_start = i + 1;
+        set j <- j + 1;
+      done
+      set start <- i + 1;
     fi
-    i = i + 1;
-  }
+    set i <- i + 1;
+  done
+  return true;
 }
 
-// Does literal subject `s` match pattern `p` (tokens, `*`, trailing `>`)?
-pub fnc subject_matches(borrow Bytes p, borrow Bytes s): bool {
-  val int pn = p.size();
-  val int sn = s.size();
+fnc subject_matches(borrow! Bytes pattern, borrow! Bytes subject) -> bool {
   let int pi = 0;
   let int si = 0;
-  loop {
-    if pi >= pn then return si >= sn; fi
-    if si >= sn then return false; fi
-    let int pe = p.index_of(46, pi);
-    if pe == -1 then pe = pn; fi
-    let int se = s.index_of(46, si);
-    if se == -1 then se = sn; fi
-    if pe - pi == 1 && p.byte_at(pi) == 62 then return true; fi
-    if !(pe - pi == 1 && p.byte_at(pi) == 42) then
-      if pe - pi != se - si then return false; fi
+  val int pn = pattern.size();
+  val int sn = subject.size();
+  while pi < pn && si < sn do
+    let int pe = pattern.index_of(46, pi);
+    if pe < 0 do set pe <- pn; fi
+    let int se = subject.index_of(46, si);
+    if se < 0 do set se <- sn; fi
+    if pe - pi == 1 && pattern.byte_at(pi) == 62 do return true; fi
+    if !(pe - pi == 1 && pattern.byte_at(pi) == 42) do
+      if pe - pi != se - si do return false; fi
       let int k = 0;
-      loop {
-        if k == pe - pi then break; fi
-        if p.byte_at(pi + k) != s.byte_at(si + k) then return false; fi
-        k = k + 1;
-      }
+      while k < pe - pi do
+        if pattern.byte_at(pi + k) != subject.byte_at(si + k) do return false; fi
+        set k <- k + 1;
+      done
     fi
-    pi = pe + 1;
-    si = se + 1;
-    if pi > pn && si <= sn then return false; fi
-  }
+    set pi <- pe + 1;
+    set si <- se + 1;
+  done
+  return pi > pn && si > sn;
 }
 
-// ---- router task ---------------------------------------------------------
-
-// Request: (op, client, a, b, c, n, outbox).
-//   op 1 CONNECT  a=unused n=flags (1 verbose, 2 no-echo)
-//   op 2 SUB      a=subject b=queue c=sid
-//   op 3 UNSUB    c=sid n=max (0 = now)
-//   op 4 PUB      a=subject b=reply c=payload
-//   op 5 PING     op 6 CLOSE    op 7 ERROR a=message (then close)
-//   op 8 OK       (verbose acknowledgement of a reader-handled op)
-pub async fnc router(Channel<Tuple[int, int, Bytes, Bytes, Bytes, int, Channel<Bytes>]> requests): void {
-  let mut List<int> sub_client = [];
-  let mut List<Bytes> sub_subject = [];
-  let mut List<Bytes> sub_queue = [];
-  let mut List<Bytes> sub_sid = [];
-  let mut List<Channel<Bytes>> sub_outbox = [];
-  let mut List<int> sub_max = [];
-  let mut List<int> sub_sent = [];
-  let mut List<bool> sub_live = [];
-  let mut List<int> client_flags = [];
-  let int round_robin = 0;
-  loop {
-    val Tuple[int, int, Bytes, Bytes, Bytes, int, Channel<Bytes>] request = await (nb readch requests);
-    [const op, const client, const a, const b, const c, const n, const outbox] = request;
-    loop {
-      if client_flags.size > client then break; fi
-      client_flags.add(0);
-    }
-    val bool verbose = Integer.rem(client_flags.get(client), 2) == 1;
-    if op == 1 then
-      client_flags.set(client, n);
-      if Integer.rem(n, 2) == 1 then await (nb writech outbox, Bytes.from_string("+OK\r\n")); fi
-    elseif op == 2 then
-      sub_client.add(client);
-      sub_subject.add(a);
-      sub_queue.add(b);
-      sub_sid.add(c);
-      sub_outbox.add(outbox);
-      sub_max.add(0);
-      sub_sent.add(0);
-      sub_live.add(true);
-      if verbose then await (nb writech outbox, Bytes.from_string("+OK\r\n")); fi
-    elseif op == 3 then
-      let int i = 0;
-      loop {
-        if i == sub_client.size then break; fi
-        if sub_live.get(i) && sub_client.get(i) == client && c.equals(sub_sid.get(i)) then
-          if n == 0 || sub_sent.get(i) >= n then
-            sub_live.set(i, false);
-          else
-            sub_max.set(i, n);
-          fi
-        fi
-        i = i + 1;
-      }
-      if verbose then await (nb writech outbox, Bytes.from_string("+OK\r\n")); fi
-    elseif op == 4 then
-      val bool no_echo = Integer.rem(client_flags.get(client), 4) >= 2;
-      // Plain subscribers each get a copy; each queue group gets exactly one.
-      let mut List<int> chosen = [];
-      let mut List<Bytes> groups_seen = [];
-      let int i = 0;
-      loop {
-        if i == sub_client.size then break; fi
-        if sub_live.get(i) && !(no_echo && sub_client.get(i) == client)
-            && subject_matches(rt borrow sub_subject[i], rt borrow a) then
-          val queue_i = sub_queue.get(i).copy();
-          if queue_i.size() == 0 then
-            chosen.add(i);
-          else
-            let bool seen = false;
-            let int g = 0;
-            loop {
-              if g == groups_seen.size then break; fi
-              if queue_i.equals(groups_seen.get(g)) then
-                seen = true;
-                break;
-              fi
-              g = g + 1;
-            }
-            if !seen then
-              groups_seen.add(queue_i.copy());
-              // Collect this group's live matching members, pick one round-robin.
-              let mut List<int> members = [];
-              let int j = i;
-              loop {
-                if j == sub_client.size then break; fi
-                if sub_live.get(j) && queue_i.equals(sub_queue.get(j))
-                    && !(no_echo && sub_client.get(j) == client)
-                    && subject_matches(rt borrow sub_subject[j], rt borrow a) then
-                  members.add(j);
-                fi
-                j = j + 1;
-              }
-              chosen.add(members.get(Integer.rem(round_robin, members.size)));
-              round_robin = round_robin + 1;
-            fi
-          fi
-        fi
-        i = i + 1;
-      }
-      let int k = 0;
-      loop {
-        if k == chosen.size then break; fi
-        val int s = chosen.get(k);
-        let mut List<Bytes> frame = [];
-        frame.add(Bytes.from_string("MSG "));
-        frame.add(a.copy());
-        frame.add(Bytes.from_list([32]));
-        frame.add(sub_sid.get(s).copy());
-        if b.size() > 0 then
-          frame.add(Bytes.from_list([32]));
-          frame.add(b.copy());
-        fi
-        frame.add(Bytes.from_list([32]));
-        frame.add(decimal(c.size()));
-        frame.add(crlf());
-        frame.add(c.copy());
-        frame.add(crlf());
-        val Channel<Bytes> target = sub_outbox.get(s);
-        await (nb writech target, Bytes.join(frame));
-        sub_sent.set(s, sub_sent.get(s) + 1);
-        if sub_max.get(s) > 0 && sub_sent.get(s) >= sub_max.get(s) then sub_live.set(s, false); fi
-        k = k + 1;
-      }
-      if verbose then await (nb writech outbox, Bytes.from_string("+OK\r\n")); fi
-    elseif op == 5 then
-      await (nb writech outbox, Bytes.from_string("PONG\r\n"));
-    elseif op == 6 || op == 7 then
-      let int i = 0;
-      loop {
-        if i == sub_client.size then break; fi
-        if sub_client.get(i) == client then sub_live.set(i, false); fi
-        i = i + 1;
-      }
-      if op == 7 then
-        await (nb writech outbox, Bytes.from_string("-ERR '").concat(a).concat(Bytes.from_string("'\r\n")));
+// CONNECT boolean flags: locate an exact quoted key, skip JSON whitespace,
+// and match the literal true or false following its colon.
+fnc flag_is(borrow! Bytes line, String key, String value) -> bool {
+  val needle = Bytes.from_string("\"" + key + "\"");
+  val expected = Bytes.from_string(value);
+  let int i = 0;
+  let bool found = false;
+  while i + needle.size() <= line.size() && !found do
+    let int j = 0;
+    while j < needle.size() && line.byte_at(i + j) == needle.byte_at(j) do set j <- j + 1; done
+    if j == needle.size() do
+      let int offset = i + j;
+      while offset < line.size() && is_space(line.byte_at(offset)) do set offset <- offset + 1; done
+      if offset < line.size() && line.byte_at(offset) == 58 do
+        set offset <- offset + 1;
+        while offset < line.size() && is_space(line.byte_at(offset)) do set offset <- offset + 1; done
+        let int k = 0;
+        while k < expected.size() && offset + k < line.size() && line.byte_at(offset + k) == expected.byte_at(k) do set k <- k + 1; done
+        if k == expected.size() do set found <- true; fi
       fi
-      // Empty Bytes tells the client's writer to close the connection.
-      await (nb writech outbox, Bytes.empty());
-    elseif op == 8 then
-      if verbose then await (nb writech outbox, Bytes.from_string("+OK\r\n")); fi
     fi
-  }
+    set i <- i + 1;
+  done
+  needle.close();
+  expected.close();
+  return found;
 }
 
-// ---- per-connection tasks --------------------------------------------------
-
-// A failed write (peer gone, or a slow consumer past the write deadline) drops
-// the client at the router once, then keeps draining the outbox until the
-// router's close sentinel, so the router can never block on a dead client.
-pub async fnc writer(NioWriter out, int client, Channel<Bytes> outbox,
-                     Channel<Tuple[int, int, Bytes, Bytes, Bytes, int, Channel<Bytes>]> requests): void {
-  let bool broken = false;
-  loop {
-    val first = await (nb readch outbox);
-    if first.size() == 0 then
-      await out.close_async();
-      return;
-    fi
-    // Coalesce: drain frames that are already queued (non-blocking select
-    // with a default arm) into one write, as nats-server does.
-    let mut List<Bytes> batch = [];
-    batch.add(first);
-    let bool closing = false;
-    let bool more = true;
-    loop {
-      if !more || batch.size >= 64 then break; fi
-      do select {
-        when readch outbox: val next {
-          if next.size() == 0 then
-            closing = true;
-            more = false;
-          else
-            batch.add(next);
-          fi
-        }
-        default: {
-          more = false;
-        }
-      }
-    }
-    if !broken then
-      try {
-        await out.write_owned_bytes_async(Bytes.join(batch));
-      } catch (e) {
-        broken = true;
-        await send(requests, 6, client, Bytes.empty(), Bytes.empty(), Bytes.empty(), 0, outbox);
-      }
-    fi
-    if closing then
-      await out.close_async();
-      return;
-    fi
-  }
-}
-
-pub async fnc send(Channel<Tuple[int, int, Bytes, Bytes, Bytes, int, Channel<Bytes>]> requests,
-                   int op, int client, Bytes a, Bytes b, Bytes c, int n, Channel<Bytes> outbox): void {
-  await (nb writech requests, (op, client, a, b, c, n, outbox));
-}
-
-// Parse CONNECT JSON flags without a general JSON parser: only the two
-// booleans the server acts on. Returns flags (1 verbose, 2 no-echo, 4 pedantic).
-pub fnc connect_flags(borrow Bytes line): int {
+fnc connect_flags(borrow! Bytes line) -> int {
   let int flags = 0;
-  // nats-server defaults verbose to true when CONNECT omits it.
-  if !contains(rt borrow line, "\"verbose\":false") then flags = flags + 1; fi
-  if contains(rt borrow line, "\"echo\":false") then flags = flags + 2; fi
-  if contains(rt borrow line, "\"pedantic\":true") then flags = flags + 4; fi
+  if !flag_is(borrow! line, "verbose", "false") do set flags <- flags + 1; fi
+  if flag_is(borrow! line, "echo", "false") do set flags <- flags + 2; fi
+  if flag_is(borrow! line, "pedantic", "true") do set flags <- flags + 4; fi
   return flags;
 }
 
-pub fnc contains(borrow Bytes hay, string text): bool {
-  val needle = Bytes.from_string(text);
-  if needle.size() == 0 then return true; fi
-  let int i = hay.index_of(needle.byte_at(0), 0);
-  loop {
-    if i == -1 then return false; fi
-    if i + needle.size() > hay.size() then return false; fi
-    if hay.slice(i, i + needle.size()).equals(needle) then return true; fi
-    i = hay.index_of(needle.byte_at(0), i + 1);
-  }
+fnc frame(borrow! Bytes subject, borrow! Bytes sid, borrow! Bytes reply, borrow! Bytes payload) -> Bytes {
+  let header = Bytes.from_string("MSG ").concat(subject).concat(Bytes.from_string(" ")).concat(sid);
+  if reply.size() > 0 do
+    set header <- header.concat(Bytes.from_string(" ")).concat(reply);
+  fi
+  val body = header.concat(Bytes.from_string(" " + decimal(payload.size()) + "\r\n")).concat(payload).concat(Bytes.from_string("\r\n"));
+  header.close();
+  return take! body;
 }
 
-pub async fnc reader(NioReader input, int client,
-                     Channel<Tuple[int, int, Bytes, Bytes, Bytes, int, Channel<Bytes>]> requests,
-                     Channel<Bytes> outbox): void {
-  let pending = Bytes.empty();
-  // Like nats-server, PUB subjects are only validated in pedantic mode.
-  let bool pedantic = false;
-  loop {
-    // A read error (e.g. connection reset) is handled like end of stream.
-    let chunk = Bytes.empty();
-    try {
-      chunk = await input.read_owned_bytes_async(65536);
-    } catch (e) {
-      chunk = Bytes.empty();
-    }
-    if chunk.size() == 0 then
-      await input.close_async();
-      await send(requests, 6, client, Bytes.empty(), Bytes.empty(), Bytes.empty(), 0, outbox);
+// One router task owns this registry. Its bounded parallel arrays never
+// leave the task. Reusing a tombstone retires its old byte owners.
+define class Registry as
+  val mut Array<int> generations = new Array<int>();
+  val mut Array<int> flags = new Array<int>();
+  val mut Array<int> queued = new Array<int>();
+  val mut Array<Channel<Bytes>> outboxes = new Array<Channel<Bytes>>();
+  val mut Array<Channel<int>> signals = new Array<Channel<int>>();
+  val mut Array<int> owners = new Array<int>();
+  val mut Array<int> epochs = new Array<int>();
+  val mut Array<Bytes> subjects = new Array<Bytes>();
+  val mut Array<Bytes> queues = new Array<Bytes>();
+  val mut Array<Bytes> sids = new Array<Bytes>();
+  val mut Array<int> limits = new Array<int>();
+  val mut Array<int> sent = new Array<int>();
+  val mut Array<int> live = new Array<int>();
+  val Channel<Bytes> closed_outbox = Channel<Bytes>.bounded(1);
+  val Channel<int> closed_signal = Channel<int>.bounded(1);
+  let int rotation = 0;
+
+  pub setup(mut self)(): void {
+    val Channel<Bytes> empty = self.closed_outbox;
+    val Channel<int> signal = self.closed_signal;
+    empty.close();
+    signal.close();
+    let int slot = 0;
+    while slot < 32 do
+      self.generations.add(0);
+      self.flags.add(1);
+      self.queued.add(0);
+      self.outboxes.add(empty);
+      self.signals.add(signal);
+      set slot <- slot + 1;
+    done
+  }
+
+  retire(mut self)(int index): void {
+    self.live.set(index, 0);
+    self.subjects.set(index, Bytes.empty());
+    self.queues.set(index, Bytes.empty());
+    self.sids.set(index, Bytes.empty());
+  }
+
+  disconnect(mut self)(int slot, bool forced): void {
+    val int generation = self.generations.get(slot);
+    if generation == 0 do return; fi
+    self.generations.set(slot, 0);
+    self.queued.set(slot, 0);
+    let int i = 0;
+    while i < self.live.size do
+      if self.live.get(i) == 1 && self.owners.get(i) == slot && self.epochs.get(i) == generation do
+        self.retire(i);
+      fi
+      set i <- i + 1;
+    done
+    val Channel<Bytes> outbox = self.outboxes.get(slot);
+    val Channel<int> signal = self.signals.get(slot);
+    outbox.close();
+    val Channel<Bytes> empty = self.closed_outbox;
+    val Channel<int> closed = self.closed_signal;
+    self.outboxes.set(slot, empty);
+    self.signals.set(slot, closed);
+    if forced do
+      val outcome = try writech signal, 1;
+      do match<void> outcome over
+        on Accepted -> {},
+        on Full(original) -> {},
+        on Closed(original) -> {}
+      end;
+    fi
+  }
+
+  // Never park the router behind a slow subscriber. Cap queued frames in
+  // the channel and all outstanding bytes (including an in-flight write).
+  offer(mut self)(int slot, take! Bytes message) -> bool {
+    if self.generations.get(slot) == 0 do
+      message.close();
+      return false;
+    fi
+    val int bytes = message.size();
+    if self.queued.get(slot) + bytes > 4194304 do
+      message.close();
+      self.disconnect(slot, true);
+      return false;
+    fi
+    val Channel<Bytes> destination = self.outboxes.get(slot);
+    val outcome = try writech destination, take! message;
+    do match<void> outcome over
+      on Accepted -> {
+        val int next_bytes = self.queued.get(slot) + bytes;
+        self.queued.set(slot, next_bytes);
+        return true;
+      },
+      on Full(recovered) -> {
+        recovered.close();
+        self.disconnect(slot, true);
+        return false;
+      },
+      on Closed(recovered) -> {
+        recovered.close();
+        self.disconnect(slot, true);
+        return false;
+      }
+    end;
+  }
+
+  acknowledge(mut self)(int slot): void {
+    if rem(self.flags.get(slot), 2) == 1 do
+      self.offer(slot, Bytes.from_string("+OK\r\n"));
+    fi
+  }
+
+  subscribe(mut self)(borrow! Command request): void {
+    let int free = -1;
+    let int owned = 0;
+    let int existing = -1;
+    let int i = 0;
+    while i < self.live.size do
+      if self.live.get(i) == 0 do
+        if free < 0 do set free <- i; fi
+      elif self.owners.get(i) == request.slot && self.epochs.get(i) == request.generation do
+        set owned <- owned + 1;
+        if self.sids.get(i).equals(request.c) do set existing <- i; fi
+      fi
+      set i <- i + 1;
+    done
+    if existing >= 0 do set free <- existing; fi
+    if (owned >= 256 && existing < 0) || (free < 0 && self.live.size >= 4096) do
+      self.offer(request.slot, Bytes.from_string("-ERR 'Maximum Subscriptions Exceeded'\r\n"));
       return;
     fi
-    pending = pending.concat(chunk);
+    if free < 0 do
+      self.owners.add(request.slot);
+      self.epochs.add(request.generation);
+      self.subjects.add(request.a.copy());
+      self.queues.add(request.b.copy());
+      self.sids.add(request.c.copy());
+      self.limits.add(0);
+      self.sent.add(0);
+      self.live.add(1);
+    else
+      self.owners.set(free, request.slot);
+      self.epochs.set(free, request.generation);
+      self.subjects.set(free, request.a.copy());
+      self.queues.set(free, request.b.copy());
+      self.sids.set(free, request.c.copy());
+      self.limits.set(free, 0);
+      self.sent.set(free, 0);
+      self.live.set(free, 1);
+    fi
+    self.acknowledge(request.slot);
+  }
+
+  unsubscribe(mut self)(borrow! Command request): void {
+    let int i = 0;
+    while i < self.live.size do
+      if self.live.get(i) == 1 && self.owners.get(i) == request.slot && self.epochs.get(i) == request.generation && self.sids.get(i).equals(request.c) do
+        if request.number == 0 || self.sent.get(i) >= request.number do
+          self.retire(i);
+        else
+          self.limits.set(i, request.number);
+        fi
+      fi
+      set i <- i + 1;
+    done
+    self.acknowledge(request.slot);
+  }
+
+  matching(int index, int sender, bool no_echo, borrow! Bytes subject) -> bool {
+    if self.live.get(index) == 0 do return false; fi
+    val int slot = self.owners.get(index);
+    if self.generations.get(slot) != self.epochs.get(index) || (no_echo && slot == sender) do return false; fi
+    return subject_matches(borrow! self.subjects.get(index), borrow! subject);
+  }
+
+  publish(mut self)(borrow! Command request): void {
+    val bool no_echo = rem(self.flags.get(request.slot), 4) >= 2;
+    val mut Array<int> chosen = new Array<int>();
+    let int i = 0;
+    while i < self.live.size do
+      if self.matching(i, request.slot, no_echo, borrow! request.a) do
+        val queue = self.queues.get(i).copy();
+        if queue.size() == 0 do
+          chosen.add(i);
+        else
+          let bool seen = false;
+          let int previous = 0;
+          while previous < i && !seen do
+            if self.matching(previous, request.slot, no_echo, borrow! request.a) && queue.equals(self.queues.get(previous)) do set seen <- true; fi
+            set previous <- previous + 1;
+          done
+          if !seen do
+            val mut Array<int> members = new Array<int>();
+            let int j = i;
+            while j < self.live.size do
+              if self.matching(j, request.slot, no_echo, borrow! request.a) && queue.equals(self.queues.get(j)) do members.add(j); fi
+              set j <- j + 1;
+            done
+            chosen.add(members.get(rem(self.rotation, members.size)));
+            set self.rotation <- rem(self.rotation + 1, 1000000000);
+          fi
+        fi
+        queue.close();
+      fi
+      set i <- i + 1;
+    done
+    for (const index of chosen) {
+      if self.live.get(index) == 1 do
+        val int slot = self.owners.get(index);
+        val output = frame(borrow! request.a, borrow! self.sids.get(index), borrow! request.b, borrow! request.c);
+        if self.offer(slot, take! output) do
+          val int total = self.sent.get(index) + 1;
+          self.sent.set(index, total);
+          val int limit = self.limits.get(index);
+          if limit > 0 && total >= limit do self.retire(index); fi
+        fi
+      fi
+    }
+    self.acknowledge(request.slot);
+  }
+
+  pub dispatch(mut self)(borrow! Command request): void {
+    val int slot = request.slot;
+    if slot < 0 || slot >= 32 || request.generation <= 0 do throw! new Error("invalid session identity"); fi
+    if request.op == 0 do
+      if self.generations.get(slot) != 0 do self.disconnect(slot, true); fi
+      self.generations.set(slot, request.generation);
+      self.flags.set(slot, 1);
+      self.queued.set(slot, 0);
+      self.outboxes.set(slot, request.outbox);
+      self.signals.set(slot, request.forced);
+      val info = Bytes.from_string("INFO {\"server_id\":\"ATTONATS\",\"server_name\":\"atto-nats\",\"version\":\"2.10.0\",\"proto\":1,\"host\":\"127.0.0.1\",\"port\":4223,\"headers\":false,\"max_payload\":1000000,\"client_id\":" + decimal(request.generation) + "}\r\n");
+      self.offer(slot, take! info);
+      return;
+    fi
+    // A coordinator requests an explicit registry retirement fence after
+    // both socket halves and child tasks have retired.
+    if request.op == 11 do
+      if self.generations.get(slot) == request.generation do self.disconnect(slot, false); fi
+      val outcome = try writech request.forced, 2;
+      do match<void> outcome over
+        on Accepted -> {},
+        on Full(original) -> { throw! new Error("retirement signal full"); },
+        on Closed(original) -> { throw! new Error("retirement signal closed"); }
+      end;
+      return;
+    fi
+    // Late commands/acks from a retired session cannot mutate a reused slot.
+    if self.generations.get(slot) != request.generation do return; fi
+    if request.op == 1 do
+      self.flags.set(slot, request.number);
+      self.acknowledge(slot);
+    elif request.op == 2 do
+      self.subscribe(borrow! request);
+    elif request.op == 3 do
+      self.unsubscribe(borrow! request);
+    elif request.op == 4 do
+      self.publish(borrow! request);
+    elif request.op == 5 do
+      self.offer(slot, Bytes.from_string("PONG\r\n"));
+    elif request.op == 6 do
+      self.disconnect(slot, false);
+    elif request.op == 7 do
+      val message = Bytes.from_string("-ERR '").concat(request.a).concat(Bytes.from_string("'\r\n"));
+      self.offer(slot, take! message);
+      self.disconnect(slot, false);
+    elif request.op == 9 do
+      val int current = self.queued.get(slot);
+      if request.number < 0 || request.number > current do throw! new Error("outbox byte accounting"); fi
+      self.queued.set(slot, current - request.number);
+    elif request.op == 10 do
+      val message = Bytes.from_string("-ERR '").concat(request.a).concat(Bytes.from_string("'\r\n"));
+      self.offer(slot, take! message);
+    fi
+  }
+end
+
+susp fnc route(Channel<Command> requests) -> int {
+  val mut registry = new Registry();
+  registry.setup();
+  while true do
+    val command = readch requests;
+    registry.dispatch(borrow! command);
+    val a = take! command.a;
+    val b = take! command.b;
+    val c = take! command.c;
+    a.close();
+    b.close();
+    c.close();
+  done
+  return 0;
+}
+
+susp fnc send(Channel<Command> requests, int op, int slot, int generation, take! Bytes a, take! Bytes b, take! Bytes c, int number, Channel<Bytes> outbox, Channel<int> forced): void {
+  val command = new Command(op, slot, generation, take! a, take! b, take! c, number, outbox, forced);
+  writech requests, take! command;
+}
+
+susp fnc control(Channel<Command> requests, int op, int slot, int generation, int number, Channel<Bytes> outbox, Channel<int> forced): void {
+  await send(requests, op, slot, generation, Bytes.empty(), Bytes.empty(), Bytes.empty(), number, outbox, forced);
+}
+
+susp fnc problem(Channel<Command> requests, int op, int slot, int generation, String message, Channel<Bytes> outbox, Channel<int> forced): void {
+  await send(requests, op, slot, generation, Bytes.from_string(message), Bytes.empty(), Bytes.empty(), 0, outbox, forced);
+}
+
+// The writer alone owns the write half. A drained closed outbox is normal.
+// A write failure is reported before releasing the physical half.
+susp fnc writer(take! NioWriter output, int slot, int generation, Channel<Bytes> outbox, Channel<int> forced, Channel<Command> requests) -> int {
+  let Option<Bytes> carry = None;
+  let bool drained = false;
+  while true do
+    let batch = Bytes.empty();
+    if carry.is_some() do
+      val held = take! carry;
+      set carry <- None;
+      set batch <- (take! held).unwrap();
+    elif drained do
+      await output.close_async();
+      return 0;
+    else
+      val received = trap! readch outbox;
+      if received.is_err() do
+        await output.close_async();
+        return 0;
+      fi
+      set batch <- (take! received).unwrap();
+    fi
+    // Coalesce already committed FIFO frames. A frame exceeding the batch
+    // limit retains its owner for the following write, preserving order.
+    let int frames = 1;
+    while frames < 64 && batch.size() < 65536 && carry.is_none() && !drained do
+      val probe = trap! try readch outbox;
+      if probe.is_err() do
+        set drained <- true;
+      else
+        val next = (take! probe).unwrap();
+        if next.is_none() do break; fi
+        val bytes = (take! next).unwrap();
+        if batch.size() + bytes.size() > 1048576 do
+          set carry <- Some(take! bytes);
+        else
+          set batch <- batch.concat(bytes);
+          bytes.close();
+          set frames <- frames + 1;
+        fi
+      fi
+    done
+    val int count = batch.size();
+    val result = trap! await output.write_owned_bytes_async(take! batch);
+    if result.is_err() do
+      val closed = trap! await output.close_async();
+      await control(requests, 6, slot, generation, 0, outbox, forced);
+      return 1;
+    fi
+    await control(requests, 9, slot, generation, count, outbox, forced);
+  done
+  return 0;
+}
+
+susp fnc finish_reader(take! NioReader input, int slot, int generation, Channel<Command> requests, Channel<Bytes> outbox, Channel<int> forced, String reason) -> int {
+  val ignored = trap! await input.close_async();
+  if reason eq "" do
+    await control(requests, 6, slot, generation, 0, outbox, forced);
+    return 0;
+  fi
+  await problem(requests, 7, slot, generation, reason, outbox, forced);
+  return 1;
+}
+
+// The reader alone owns the input half. It assembles a bounded byte
+// buffer and passes only complete commands to the registry.
+susp fnc reader(take! NioReader input, int slot, int generation, Channel<Command> requests, Channel<Bytes> outbox, Channel<int> forced) -> int {
+  let pending = Bytes.empty();
+  let bool pedantic = false;
+  while true do
+    let int maximum = 1048576 - pending.size();
+    if maximum > 65536 do set maximum <- 65536; fi
+    if maximum < 1 do
+      return await finish_reader(take! input, slot, generation, requests, outbox, forced, "Maximum Payload Violation");
+    fi
+    val received = trap! await input.read_owned_bytes_async(maximum);
+    if received.is_err() do
+      return await finish_reader(take! input, slot, generation, requests, outbox, forced, "");
+    fi
+    val chunk = (take! received).unwrap();
+    if chunk.size() == 0 do
+      chunk.close();
+      return await finish_reader(take! input, slot, generation, requests, outbox, forced, "");
+    fi
+    set pending <- pending.concat(chunk);
+    chunk.close();
     let int pos = 0;
-    loop {
+    while pos < pending.size() do
       val int lf = pending.index_of(10, pos);
-      if lf == -1 then
-        if pending.size() - pos > 4096 then
-          await input.close_async();
-          await send(requests, 7, client, Bytes.from_string("Maximum Control Line Exceeded"), Bytes.empty(), Bytes.empty(), 0, outbox);
-          return;
+      if lf < 0 do
+        if pending.size() - pos > 4096 do
+          return await finish_reader(take! input, slot, generation, requests, outbox, forced, "Maximum Control Line Exceeded");
         fi
         break;
       fi
+      if lf - pos > 4096 do
+        return await finish_reader(take! input, slot, generation, requests, outbox, forced, "Maximum Control Line Exceeded");
+      fi
       let int line_end = lf;
-      if line_end > pos && pending.byte_at(line_end - 1) == 13 then line_end = line_end - 1; fi
-      val f = fields(rt borrow pending, pos, line_end);
-      if f.size == 0 then
-        pos = lf + 1;
+      if line_end > pos && pending.byte_at(line_end - 1) == 13 do set line_end <- line_end - 1; fi
+      val f = fields(borrow! pending, pos, line_end);
+      if f.size == 0 do
+        set pos <- lf + 1;
         continue;
       fi
       val int op_start = f.get(0);
       val int op_end = f.get(1);
-      // f holds [begin, finish) pairs: nf == 2 * (1 + argument count).
       val int nf = f.size;
-      if word_is(rt borrow pending, op_start, op_end, "PUB") then
-        if nf != 6 && nf != 8 then
-          await input.close_async();
-          await send(requests, 7, client, Bytes.from_string("Unknown Protocol Operation"), Bytes.empty(), Bytes.empty(), 0, outbox);
-          return;
+      if word_is(borrow! pending, op_start, op_end, "PUB") do
+        if nf != 6 && nf != 8 do
+          return await finish_reader(take! input, slot, generation, requests, outbox, forced, "Unknown Protocol Operation");
         fi
-        val int size = parse_count(rt borrow pending, f.get(f.size - 2), f.get(f.size - 1));
-        if size < 0 || size > 1000000 then
-          await input.close_async();
-          await send(requests, 7, client, Bytes.from_string("Maximum Payload Violation"), Bytes.empty(), Bytes.empty(), 0, outbox);
-          return;
+        val int size = parse_count(borrow! pending, f.get(nf - 2), f.get(nf - 1));
+        if size < 0 || size > 1000000 do
+          return await finish_reader(take! input, slot, generation, requests, outbox, forced, "Maximum Payload Violation");
         fi
-        // Wait until the payload and its trailing CRLF have arrived.
-        if lf + 1 + size + 2 > pending.size() then break; fi
+        if lf + 1 + size + 2 > pending.size() do break; fi
+        if pending.byte_at(lf + 1 + size) != 13 || pending.byte_at(lf + 2 + size) != 10 do
+          return await finish_reader(take! input, slot, generation, requests, outbox, forced, "Unknown Protocol Operation");
+        fi
         val subject = pending.slice(f.get(2), f.get(3));
         let reply = Bytes.empty();
-        if nf == 8 then reply = pending.slice(f.get(4), f.get(5)); fi
+        if nf == 8 do set reply <- pending.slice(f.get(4), f.get(5)); fi
         val payload = pending.slice(lf + 1, lf + 1 + size);
-        if pending.byte_at(lf + 1 + size) != 13 || pending.byte_at(lf + 2 + size) != 10 then
-          await input.close_async();
-          await send(requests, 7, client, Bytes.from_string("Unknown Protocol Operation"), Bytes.empty(), Bytes.empty(), 0, outbox);
-          return;
-        fi
-        pos = lf + 1 + size + 2;
-        if pedantic && !valid_subject(rt borrow subject, false) then
-          await (nb writech outbox, Bytes.from_string("-ERR 'Invalid Publish Subject'\r\n"));
+        set pos <- lf + 1 + size + 2;
+        if pedantic && !valid_subject(borrow! subject, false) do
+          subject.close();
+          reply.close();
+          payload.close();
+          await problem(requests, 10, slot, generation, "Invalid Publish Subject", outbox, forced);
         else
-          await send(requests, 4, client, subject, reply, payload, 0, outbox);
+          await send(requests, 4, slot, generation, take! subject, take! reply, take! payload, 0, outbox, forced);
         fi
-      elseif word_is(rt borrow pending, op_start, op_end, "SUB") then
-        if nf != 6 && nf != 8 then
-          await input.close_async();
-          await send(requests, 7, client, Bytes.from_string("Unknown Protocol Operation"), Bytes.empty(), Bytes.empty(), 0, outbox);
-          return;
+      elif word_is(borrow! pending, op_start, op_end, "SUB") do
+        if nf != 6 && nf != 8 do
+          return await finish_reader(take! input, slot, generation, requests, outbox, forced, "Unknown Protocol Operation");
         fi
         val subject = pending.slice(f.get(2), f.get(3));
         let queue = Bytes.empty();
-        if nf == 8 then queue = pending.slice(f.get(4), f.get(5)); fi
-        val sid = pending.slice(f.get(f.size - 2), f.get(f.size - 1));
-        pos = lf + 1;
-        if !valid_subject(rt borrow subject, true) then
-          await (nb writech outbox, Bytes.from_string("-ERR 'Invalid Subject'\r\n"));
+        if nf == 8 do set queue <- pending.slice(f.get(4), f.get(5)); fi
+        val sid = pending.slice(f.get(nf - 2), f.get(nf - 1));
+        set pos <- lf + 1;
+        if !valid_subject(borrow! subject, true) do
+          subject.close();
+          queue.close();
+          sid.close();
+          await problem(requests, 10, slot, generation, "Invalid Subject", outbox, forced);
         else
-          await send(requests, 2, client, subject, queue, sid, 0, outbox);
+          await send(requests, 2, slot, generation, take! subject, take! queue, take! sid, 0, outbox, forced);
         fi
-      elseif word_is(rt borrow pending, op_start, op_end, "UNSUB") then
-        if nf != 4 && nf != 6 then
-          await input.close_async();
-          await send(requests, 7, client, Bytes.from_string("Unknown Protocol Operation"), Bytes.empty(), Bytes.empty(), 0, outbox);
-          return;
+      elif word_is(borrow! pending, op_start, op_end, "UNSUB") do
+        if nf != 4 && nf != 6 do
+          return await finish_reader(take! input, slot, generation, requests, outbox, forced, "Unknown Protocol Operation");
         fi
-        val sid = pending.slice(f.get(2), f.get(3));
         let int max = 0;
-        if nf == 6 then
-          max = parse_count(rt borrow pending, f.get(4), f.get(5));
-          // Never treat a malformed count (-1) as immediate unsubscribe.
-          // Reject the command before it mutates actor-owned router state.
-          if max < 0 then
-            await input.close_async();
-            await send(requests, 7, client, Bytes.from_string("Invalid Unsubscribe Limit"), Bytes.empty(), Bytes.empty(), 0, outbox);
-            return;
+        if nf == 6 do
+          set max <- parse_count(borrow! pending, f.get(4), f.get(5));
+          if max < 0 do
+            return await finish_reader(take! input, slot, generation, requests, outbox, forced, "Invalid Unsubscribe Limit");
           fi
         fi
-        pos = lf + 1;
-        await send(requests, 3, client, Bytes.empty(), Bytes.empty(), sid, max, outbox);
-      elseif word_is(rt borrow pending, op_start, op_end, "PING") then
-        pos = lf + 1;
-        await send(requests, 5, client, Bytes.empty(), Bytes.empty(), Bytes.empty(), 0, outbox);
-      elseif word_is(rt borrow pending, op_start, op_end, "PONG") then
-        pos = lf + 1;
-      elseif word_is(rt borrow pending, op_start, op_end, "CONNECT") then
+        val sid = pending.slice(f.get(2), f.get(3));
+        set pos <- lf + 1;
+        await send(requests, 3, slot, generation, Bytes.empty(), Bytes.empty(), take! sid, max, outbox, forced);
+      elif word_is(borrow! pending, op_start, op_end, "PING") do
+        set pos <- lf + 1;
+        await control(requests, 5, slot, generation, 0, outbox, forced);
+      elif word_is(borrow! pending, op_start, op_end, "PONG") do
+        set pos <- lf + 1;
+      elif word_is(borrow! pending, op_start, op_end, "CONNECT") do
         val line = pending.slice(op_end, line_end);
-        pos = lf + 1;
-        val int flags = connect_flags(rt borrow line);
-        pedantic = Integer.rem(flags, 8) >= 4;
-        await send(requests, 1, client, Bytes.empty(), Bytes.empty(), Bytes.empty(), flags, outbox);
+        set pos <- lf + 1;
+        val int flags = connect_flags(borrow! line);
+        line.close();
+        set pedantic <- rem(flags, 8) >= 4;
+        await control(requests, 1, slot, generation, flags, outbox, forced);
       else
-        await input.close_async();
-        await send(requests, 7, client, Bytes.from_string("Unknown Protocol Operation"), Bytes.empty(), Bytes.empty(), 0, outbox);
-        return;
+        return await finish_reader(take! input, slot, generation, requests, outbox, forced, "Unknown Protocol Operation");
       fi
-    }
-    pending = pending.slice(pos, pending.size());
-  }
+    done
+    if pos > 0 do set pending <- pending.slice(pos, pending.size()); fi
+  done
+  return 0;
 }
 
-// ---- entry point -----------------------------------------------------------
+// Session scope owns both split halves and both child tasks. A forced
+// retirement cancels both. Normal input EOF gives the writer bounded time
+// to drain committed frames, including a final protocol error.
+susp fnc session(take! NioConnection socket, int slot, int generation, Channel<Command> requests, Channel<Bytes> outbox, Channel<int> forced) -> int {
+  await control(requests, 0, slot, generation, 0, outbox, forced);
+  val (input, output) = socket.split();
+  val reading = task<int> {
+    return await reader(take! input, slot, generation, requests, outbox, forced);
+  };
+  val writing = task<int> {
+    return await writer(take! output, slot, generation, outbox, forced, requests);
+  };
+  val read_done = reading.get_ready();
+  val write_done = writing.get_ready();
+  val selected = await select<int> fair over
+    when await read_done: int code -> 1,
+    when await write_done: int code -> 2,
+    when readch forced: int signal -> 3
+  end;
+  if selected == 1 do
+    val deadline = task<int> {
+      await process.sleep_async(10000);
+      return 3;
+    };
+    val timed = deadline.get_ready();
+    val drained = await select<int> fair over
+      when await write_done: int code -> 2,
+      when readch forced: int signal -> 3,
+      when await timed: int code -> 3
+    end;
+    deadline.cancel_task();
+    if drained != 2 do writing.cancel_task(); fi
+  else
+    reading.cancel_task();
+    if selected == 3 do writing.cancel_task(); fi
+  fi
+  // Scope retirement physically joins cancelled children before returning.
+  return 0;
+}
 
-pub async routine main(): void {
+susp fnc coordinator(take! NioConnection socket, int slot, int generation, Channel<Command> requests, Channel<int> available) -> int {
+  val Channel<Bytes> outbox = Channel<Bytes>.bounded(16384);
+  val Channel<int> forced = Channel<int>.bounded(2);
+  val result = trap! await session(take! socket, slot, generation, requests, outbox, forced);
+  await control(requests, 11, slot, generation, 0, outbox, forced);
+  let int acknowledgement = readch forced;
+  while acknowledgement != 2 do set acknowledgement <- readch forced; done
+  outbox.close();
+  forced.close();
+  // Release a reusable client slot only after physical child retirement
+  // and registry removal acknowledgement for this exact generation.
+  writech available, slot;
+  if result.is_err() do return 1; fi
+  return result.unwrap();
+}
+
+pub susp fnc main() -> int {
   val listener = await network.listen_async("127.0.0.1", 4223);
-  val Channel<Tuple[int, int, Bytes, Bytes, Bytes, int, Channel<Bytes>]> requests =
-      Channel.new<Tuple[int, int, Bytes, Bytes, Bytes, int, Channel<Bytes>]>(4096);
-  stdio.println("atto-nats listening on 127.0.0.1:4223");
-  // supervise: one failed session must not cancel the router or other sessions.
-  task scope supervise {
-    let Future<void> routing = task { await router(requests); return; };
-    let int next_client = 1;
-    loop {
-      val socket = await listener.accept_async();
-      [const input, const out] = socket.split();
-      val Channel<Bytes> outbox = Channel.new<Bytes>(8192);
-      val int client = next_client;
-      next_client = next_client + 1;
-      let mut List<Bytes> info = [];
-      info.add(Bytes.from_string("INFO {\"server_id\":\"ATTONATS\",\"server_name\":\"atto-nats\",\"version\":\"2.10.0\",\"proto\":1,\"go\":\"atto\",\"host\":\"127.0.0.1\",\"port\":4223,\"headers\":false,\"max_payload\":1000000,\"client_id\":"));
-      info.add(decimal(client));
-      info.add(Bytes.from_string("}\r\n"));
-      await (nb writech outbox, Bytes.join(info));
-      let Future<void> w = task { await writer(out, client, outbox, requests); return; };
-      let Future<void> r = task { await reader(input, client, requests, outbox); return; };
-    }
-  }
-  return;
+  val Channel<Command> requests = Channel<Command>.bounded(64);
+  val Channel<int> available = Channel<int>.bounded(32);
+  let int i = 0;
+  while i < 32 do
+    writech available, i;
+    set i <- i + 1;
+  done
+  val routing = task<int> { return await route(requests); };
+  let int next_generation = 1;
+  while true do
+    val int slot = readch available;
+    val accepted = trap! await listener.accept_async();
+    if accepted.is_err() do
+      writech available, slot;
+      routing.cancel_task();
+      await listener.close_async();
+      return 2;
+    fi
+    val socket = (take! accepted).unwrap();
+    val int generation = next_generation;
+    set next_generation <- next_generation + 1;
+    do task<int> {
+      return await coordinator(take! socket, slot, generation, requests, available);
+    };
+  done
+  return 0;
 }
