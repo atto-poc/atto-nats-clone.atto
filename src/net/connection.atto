@@ -148,10 +148,8 @@ define actor ConnectionActor as
   }
 
   receive(ActorMail<int> mail): void {
-    if mail.value == -1 then
-      self.close_session();
-    fi
-    // Real byte/ADT mailbox ingress must replace this integer-only scaffold.
+    // DENY-ALL: An integer user message must not close a session, alter transport admission or act as runtime CONTROL. The runtime must fence the session generation.
+    // Keep state {} and critical methods intact for checked compiler lowering.
     return;
   }
 end
