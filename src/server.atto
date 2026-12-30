@@ -490,15 +490,47 @@ susp fnc problem(Channel<Command> requests, int op, int slot, int generation, St
 // The writer alone owns the write half. A drained closed outbox is normal.
 // A write failure is reported before releasing the physical half.
 susp fnc writer(take! NioWriter output, int slot, int generation, Channel<Bytes> outbox, Channel<int> forced, Channel<Command> requests) -> int {
+  let Option<Bytes> carry = None;
+  let bool drained = false;
   while true do
-    val received = trap! readch outbox;
-    if received.is_err() do
+    let batch = Bytes.empty();
+    if carry.is_some() do
+      val held = take! carry;
+      set carry <- None;
+      set batch <- (take! held).unwrap();
+    elif drained do
       await output.close_async();
       return 0;
+    else
+      val received = trap! readch outbox;
+      if received.is_err() do
+        await output.close_async();
+        return 0;
+      fi
+      set batch <- (take! received).unwrap();
     fi
-    val bytes = (take! received).unwrap();
-    val int count = bytes.size();
-    val result = trap! await output.write_owned_bytes_async(take! bytes);
+    // Coalesce already committed FIFO frames. A frame exceeding the batch
+    // limit retains its owner for the following write, preserving order.
+    let int frames = 1;
+    while frames < 64 && batch.size() < 65536 && carry.is_none() && !drained do
+      val probe = trap! try readch outbox;
+      if probe.is_err() do
+        set drained <- true;
+      else
+        val next = (take! probe).unwrap();
+        if next.is_none() do break; fi
+        val bytes = (take! next).unwrap();
+        if batch.size() + bytes.size() > 1048576 do
+          set carry <- Some(take! bytes);
+        else
+          set batch <- batch.concat(bytes);
+          bytes.close();
+          set frames <- frames + 1;
+        fi
+      fi
+    done
+    val int count = batch.size();
+    val result = trap! await output.write_owned_bytes_async(take! batch);
     if result.is_err() do
       val closed = trap! await output.close_async();
       await control(requests, 6, slot, generation, 0, outbox, forced);
@@ -681,7 +713,7 @@ susp fnc session(take! NioConnection socket, int slot, int generation, Channel<C
 }
 
 susp fnc coordinator(take! NioConnection socket, int slot, int generation, Channel<Command> requests, Channel<int> available) -> int {
-  val Channel<Bytes> outbox = Channel<Bytes>.bounded(512);
+  val Channel<Bytes> outbox = Channel<Bytes>.bounded(16384);
   val Channel<int> forced = Channel<int>.bounded(2);
   val result = trap! await session(take! socket, slot, generation, requests, outbox, forced);
   await control(requests, 11, slot, generation, 0, outbox, forced);
